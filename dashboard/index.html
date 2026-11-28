@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#0e121b">
+  <title>에이전트 보드</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/i18n.js" defer></script>
+  <script src="/motion.js" defer></script>
+  <script src="/portraits.js" defer></script>
+  <script src="/app.js" defer></script>
+  <script src="/hub.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="top-inner">
+      <div class="brand"><i aria-hidden="true"></i><span>에이전트 보드</span></div>
+      <div class="top-actions">
+        <span class="key-select locale-picker"><select id="language" aria-label="언어">
+          <option value="">시스템 언어</option>
+          <option value="en" lang="en">English</option>
+          <option value="ko" lang="ko">한국어</option>
+        </select></span>
+        <span id="host" class="pill waiting" aria-live="polite">Mac 확인 중</span>
+        <button id="refresh" class="plain" aria-label="새로고침"><span class="refresh-icon" aria-hidden="true"></span>새로고침</button>
+      </div>
+    </div>
+  </header>
+  <main>
+    <nav id="hub-nav" class="hub-nav" aria-label="에이전트 보드 메뉴" hidden>
+      <a href="#boards" data-page="boards">보드 설정</a>
+      <a href="#agents" data-page="agents">에이전트 현황</a>
+      <a href="#alerts" data-page="alerts">알림함 <span id="unread-count" hidden></span></a>
+    </nav>
+    <div id="notice" class="notice" role="status" hidden></div>
+    <section id="agents-page" class="hub-page" aria-labelledby="agents-heading" hidden>
+      <div class="hub-intro">
+        <h1 id="agents-heading">에이전트 현황</h1>
+      </div>
+      <div id="agent-counts" class="agent-counts" aria-label="작업 상태 요약"></div>
+      <section class="agent-feed" aria-labelledby="pending-heading">
+        <div class="agent-feed-head"><h2 id="pending-heading">지금 확인할 일</h2></div>
+        <ul id="agent-pending" class="agent-list"></ul>
+      </section>
+      <section class="agent-feed" aria-labelledby="working-heading">
+        <div class="agent-feed-head"><h2 id="working-heading">진행 중</h2></div>
+        <ul id="agent-working" class="agent-list"></ul>
+      </section>
+      <section class="agent-connections" aria-labelledby="agent-connections-heading">
+        <h2 id="agent-connections-heading">에이전트 연결</h2>
+        <div id="agent-sources" class="agent-sources"></div>
+      </section>
+      <details class="agent-feed task-history">
+        <summary class="agent-feed-head">완료·대기 작업 <span id="agent-history-count" class="feed-count"></span></summary>
+        <ul id="agent-history" class="agent-list"></ul>
+      </details>
+    </section>
+    <section id="alerts-page" class="hub-page" aria-labelledby="alerts-heading" hidden>
+      <div class="hub-intro">
+        <div><h1 id="alerts-heading">알림함</h1><p id="alert-summary"></p></div>
+        <div class="alert-actions">
+          <button type="button" id="notify-browser" class="plain" hidden>브라우저 알림 켜기</button>
+          <button type="button" id="read-alerts" class="plain" disabled>모두 읽음</button>
+        </div>
+      </div>
+      <section class="agent-feed" aria-labelledby="alert-pending-heading">
+        <div class="agent-feed-head"><h2 id="alert-pending-heading">지금 확인할 요청</h2></div>
+        <ul id="alert-pending" class="agent-list"></ul>
+      </section>
+      <section class="alert-history" aria-labelledby="alert-history-heading">
+        <h2 id="alert-history-heading">채팅별 알림 기록</h2>
+        <ul id="hub-alerts" class="agent-list alert-groups"></ul>
+      </section>
+    </section>
+    <section id="boards-page" class="hub-page" aria-labelledby="boards-heading">
+      <div class="intro">
+        <div><h1 id="boards-heading">보드 관리</h1><p id="overview">보드 연결을 확인하고 있어요.</p></div>
+        <button id="copy-summary" class="plain">상태 요약 복사</button>
+      </div>
+      <div id="board-picker" class="board-picker" role="group" aria-label="관리할 보드 선택">
+        <button type="button" class="plain" data-board="square" aria-pressed="true">사각형 보드</button>
+        <button type="button" class="plain" data-board="round" aria-pressed="false">원형 보드</button>
+      </div>
+      <section id="boards" class="board-grid" aria-label="선택한 보드"></section>
+    </section>
+    <footer><span id="access">접속 주소 확인 중</span><div class="hub-footer"><button type="button" id="hub-mode" class="plain" hidden></button><time id="checked"></time></div></footer>
+  </main>
+  <template id="board-template">
+    <article class="panel">
+      <header class="panel-head">
+        <div class="board-id"><i class="shape" aria-hidden="true"></i><div><h2></h2><p class="device"></p></div></div>
+        <span class="connection pill waiting">확인 중</span>
+      </header>
+      <div class="panel-content">
+        <div class="stage">
+          <div class="preview-options" role="group" aria-label="미리보기 유형">
+            <button type="button" data-preview-mode="live" aria-pressed="true">실물 화면</button>
+            <button type="button" data-preview-mode="design" aria-pressed="false">디자인 미리보기</button>
+          </div>
+          <div class="preview">
+            <div class="device-frame">
+              <div class="screen" aria-label="보드 화면 배치 미리보기">
+                <button type="button" class="screen-part screen-name" data-part="name"></button>
+                <button type="button" class="screen-part screen-title" data-part="title"></button>
+                <button type="button" class="screen-part screen-face" data-part="face"><canvas width="480" height="300" aria-hidden="true"></canvas></button>
+                <button type="button" class="screen-part screen-state" data-part="status"></button>
+                <div class="screen-dots" aria-hidden="true"></div>
+                <div class="screen-home screen-summary" hidden>
+                  <strong class="summary-state"></strong>
+                  <span class="summary-name"></span>
+                  <span class="summary-face screen-face"><canvas width="480" height="300" aria-hidden="true"></canvas></span>
+                  <span class="summary-task"></span>
+                  <div class="summary-counts">
+                    <span class="summary-working"></span>
+                    <span class="summary-ready"></span>
+                  </div>
+                </div>
+                <div class="screen-alerts screen-summary" hidden>
+                  <strong class="summary-state">Recent alerts</strong>
+                  <div class="screen-events"></div>
+                </div>
+                <div class="screen-message screen-summary" hidden>
+                  <strong class="summary-state"></strong>
+                  <span></span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="preview-options preview-pages" role="group" aria-label="디자인 화면 선택" hidden>
+            <button type="button" data-preview-page="home" aria-pressed="true">전체 현황</button>
+            <button type="button" data-preview-page="agent" aria-pressed="false">에이전트</button>
+            <button type="button" data-preview-page="alerts" aria-pressed="false">최근 알림</button>
+          </div>
+          <div class="preview-options preview-states" role="group" aria-label="미리보기 상태 선택" hidden>
+            <button type="button" data-preview-state="READY" aria-pressed="false">Ready</button>
+            <button type="button" data-preview-state="WORKING" aria-pressed="false">Working</button>
+            <button type="button" data-preview-state="NEEDS YOU" aria-pressed="false">Check</button>
+            <button type="button" data-preview-state="COMPLETE" aria-pressed="false">Done</button>
+            <button type="button" data-preview-state="" aria-pressed="true">기본</button>
+          </div>
+          <div class="preview-tools">
+            <span class="preview-kind"></span>
+            <div class="stepper" role="group" aria-label="채팅 미리보기 이동">
+              <button type="button" class="previous" aria-label="이전 채팅 미리보기">이전</button>
+              <button type="button" class="next" aria-label="다음 채팅 미리보기">다음</button>
+            </div>
+          </div>
+        </div>
+        <dl class="facts">
+          <div><dt>연결 방식</dt><dd class="method"></dd></div>
+          <div><dt>마지막 응답</dt><dd class="seen"></dd></div>
+          <div class="apply-fact"><dt>화면 설정</dt><dd class="applied" aria-live="polite"></dd></div>
+        </dl>
+        <div class="screen-control">
+          <span class="screen-report" aria-live="polite">화면 상태 확인 중</span>
+          <button class="power-toggle plain" type="button" disabled>화면 켜기·끄기</button>
+        </div>
+        <div class="settings-switch" role="group" aria-label="보드 설정">
+          <button type="button" data-settings="layout" aria-expanded="false"><i class="layout-icon" aria-hidden="true"></i>화면 배치</button>
+          <button type="button" data-settings="art" aria-expanded="false">에이전트 이미지</button>
+          <button type="button" data-settings="rotation" aria-expanded="false">화면 회전</button>
+          <button type="button" data-settings="buttons" aria-expanded="false"><i class="button-icon" aria-hidden="true"></i>물리 버튼</button>
+          <button type="button" data-settings="touch" aria-expanded="false">터치 제스처</button>
+          <button type="button" data-settings="power" aria-expanded="false">밝기·예약</button>
+          <button type="button" data-settings="wifi" aria-expanded="false">Wi-Fi</button>
+        </div>
+        <section class="editor wifi-editor" aria-label="Wi-Fi 설정" hidden>
+          <p class="wifi-connection hint"></p>
+          <form class="wifi-form" method="post" autocomplete="off">
+            <div class="wifi-search">
+              <button class="wifi-scan plain" type="button">주변 Wi-Fi 찾기</button>
+              <button class="wifi-boot plain" type="button">BOOT 위치 보기</button>
+            </div>
+            <div class="wifi-fields">
+              <label class="wifi-network-picker" hidden>주변 Wi-Fi (2.4GHz)<select class="wifi-networks"></select></label>
+              <label class="wifi-manual">Wi-Fi 이름 (2.4GHz)<input class="wifi-name" type="text" maxlength="32" required spellcheck="false" autocomplete="off"></label>
+              <label>Wi-Fi 비밀번호<input class="wifi-password" type="password" maxlength="64" autocomplete="off"></label>
+            </div>
+            <p class="wifi-state hint" role="status"></p>
+            <div class="editor-actions"><button type="submit" class="wifi-save primary" disabled>보드에 등록</button></div>
+          </form>
+          <details class="wifi-travel">
+            <summary>다른 장소에서 Wi-Fi 바꾸기</summary>
+            <ol>
+              <li>보드에서 ‘Wi-Fi 설정 화면’으로 배정한 버튼이나 제스처를 사용하세요.</li>
+              <li>휴대폰에서 보드 화면에 나온 <code>CodexBoard-…</code> Wi-Fi에 화면의 비밀번호로 연결하세요.</li>
+              <li><a href="http://192.168.4.1/" target="_blank" rel="noopener noreferrer">보드의 Wi-Fi 설정 열기</a>에서 새 2.4GHz 네트워크를 등록하세요.</li>
+            </ol>
+            <p class="hint">다른 장소로 가져가기 전에 물리 버튼 또는 터치 제스처 메뉴에서 ‘Wi-Fi 설정 화면’을 배정하세요.</p>
+          </details>
+        </section>
+        <section class="editor layout-editor" aria-label="화면 배치 조정" hidden>
+          <div class="editor-inner">
+            <div class="parts" role="group" aria-label="편집 요소">
+              <button data-tab="face" type="button">캐릭터</button>
+              <button data-tab="name" type="button">이름</button>
+              <button data-tab="title" type="button">채팅 제목</button>
+              <button data-tab="status" type="button">상태</button>
+            </div>
+            <p class="hint">미리보기에서 요소를 끌거나 슬라이더로 조정하세요.</p>
+            <label class="control"><span>가로 위치</span><input class="x" type="range" min="0" max="480" step="1"><output class="x-value"></output></label>
+            <label class="control"><span>세로 위치</span><input class="y" type="range" min="0" max="480" step="1"><output class="y-value"></output></label>
+            <label class="control"><span>크기</span><input class="size" type="range" step="1"><output class="size-value"></output></label>
+            <div class="editor-actions">
+              <button class="reset plain" type="button">기본 배치</button>
+              <button class="undo plain" type="button">취소</button>
+              <button class="send primary" type="button" disabled>배치 전송</button>
+            </div>
+          </div>
+        </section>
+        <section class="editor art-editor" aria-label="에이전트 이미지" hidden>
+          <div class="art-controls">
+            <div>
+              <label class="power-field"><span>적용 대상 캐릭터</span>
+                <span class="key-select"><select class="art-character"></select></span>
+              </label>
+              <label class="art-upload">이미지 파일
+                <input class="art-file" type="file" accept="image/png,image/jpeg,image/webp">
+              </label>
+            </div>
+            <canvas class="art-preview" width="192" height="120" aria-label="디자인 미리보기"></canvas>
+          </div>
+          <p class="hint">투명 배경의 PNG를 권장해요. 사용자 이미지는 정지 그림으로 표시돼요.</p>
+          <p class="hint art-state" role="status"></p>
+          <div class="editor-actions">
+            <button class="art-reset plain" type="button">기본 이미지 복원</button>
+            <button class="art-save primary" type="button">이미지 교체</button>
+          </div>
+        </section>
+        <section class="editor rotation-editor" aria-label="화면 회전" hidden>
+          <label class="power-field">
+            <span>회전 각도</span>
+            <span class="key-select"><select class="rotation-angle">
+              <option value="0">기본 (0°)</option>
+              <option value="90">오른쪽으로 90°</option>
+              <option value="180">180°</option>
+              <option value="270">왼쪽으로 90°</option>
+            </select></span>
+          </label>
+          <p class="rotation-state hint" role="status"></p>
+          <div class="editor-actions">
+            <button class="rotation-save primary" type="button">회전 적용</button>
+          </div>
+        </section>
+        <section class="editor button-editor" aria-label="물리 버튼 배정" hidden>
+          <div class="editor-inner">
+            <figure class="button-map">
+              <svg class="map-square" viewBox="0 0 300 154" role="img" aria-label="화면을 정면에서 보면, USB-C가 아래일 때 위쪽 왼쪽부터 BOOT, PWR, GPIO18">
+                <rect class="map-case" x="98" y="38" width="104" height="104" rx="13"/>
+                <rect class="map-screen" x="105" y="45" width="90" height="90" rx="9"/>
+                <rect class="map-port" x="137" y="138" width="26" height="6" rx="3"/>
+                <path class="map-line" d="M124 36V25H72 M150 36V18 M176 36V25H222"/>
+                <rect class="map-key map-boot" x="117" y="34" width="14" height="7" rx="3"/>
+                <rect class="map-key" x="143" y="34" width="14" height="7" rx="3"/>
+                <rect class="map-key" x="169" y="34" width="14" height="7" rx="3"/>
+                <text class="map-label map-boot-label" x="44" y="29" text-anchor="middle">BOOT / −</text>
+                <text class="map-label" x="150" y="13" text-anchor="middle">PWR</text>
+                <text class="map-label" x="255" y="29" text-anchor="middle">GPIO18 / +</text>
+                <text class="map-usb" x="150" y="127" text-anchor="middle">USB-C ↓</text>
+              </svg>
+              <svg class="map-round" viewBox="0 0 300 154" role="img" aria-label="화면을 정면에서 보면, USB-C가 아래일 때 오른쪽 위는 PWR, 오른쪽 아래는 BOOT">
+                <circle class="map-case" cx="111" cy="75" r="62"/>
+                <circle class="map-screen" cx="111" cy="75" r="54"/>
+                <rect class="map-port" x="100" y="132" width="22" height="8" rx="4"/>
+                <path class="map-line" d="M158 33H190L204 23H219 M158 115H190L204 125H219"/>
+                <rect class="map-key" x="151" y="23" width="9" height="20" rx="4" transform="rotate(-40 155 33)"/>
+                <rect class="map-key map-boot" x="151" y="104" width="9" height="20" rx="4" transform="rotate(40 155 114)"/>
+                <text class="map-label" x="227" y="27">PWR</text>
+                <text class="map-label map-boot-label" x="227" y="129">BOOT</text>
+                <text class="map-usb" x="111" y="120" text-anchor="middle">USB-C ↓</text>
+              </svg>
+              <figcaption class="hint">화면 정면 기준 · USB-C 단자를 아래로</figcaption>
+            </figure>
+            <p class="hint key-hint"></p>
+            <div class="key-settings"></div>
+            <p class="button-state hint" role="status"></p>
+            <div class="editor-actions">
+              <button class="key-reset plain" type="button">기본값</button>
+              <button class="key-undo plain" type="button" disabled>취소</button>
+              <button class="key-send primary" type="button" disabled>버튼 전송</button>
+            </div>
+          </div>
+        </section>
+        <section class="editor touch-editor" aria-label="터치 제스처 배정" hidden>
+          <p class="hint">미리보기에서 좌우를 눌러 배정한 동작을 시험할 수 있어요.</p>
+          <div class="key-settings touch-settings"></div>
+          <p class="touch-state hint" role="status"></p>
+          <div class="editor-actions">
+            <button type="button" class="touch-reset plain">기본값</button>
+            <button type="button" class="touch-undo plain" disabled>취소</button>
+            <button type="button" class="touch-send primary" disabled>제스처 전송</button>
+          </div>
+        </section>
+        <section class="editor power-editor" aria-label="밝기와 화면 예약" hidden>
+          <label class="power-field">
+            <span>화면 모드</span>
+            <span class="key-select"><select class="power-mode">
+              <option value="on">예약 없이 사용</option>
+              <option value="off">화면 끄기</option>
+              <option value="schedule">매일 예약</option>
+            </select></span>
+          </label>
+          <div class="daily-hours" hidden>
+            <label>켜는 시간<input class="power-on" type="time" required></label>
+            <label>끄는 시간<input class="power-off" type="time" required></label>
+            <p class="hint power-timezone"></p>
+          </div>
+          <label class="control power-brightness">
+            <span>밝기</span><input class="brightness" type="range" min="1" max="100" step="1">
+            <output class="brightness-value"></output>
+          </label>
+          <label class="power-field">
+            <span>자동 절전</span>
+            <span class="key-select"><select class="power-idle">
+              <option value="15">15초 후</option>
+              <option value="30">30초 후</option>
+              <option value="60">1분 후</option>
+              <option value="120">2분 후</option>
+              <option value="300">5분 후</option>
+              <option value="600">10분 후</option>
+              <option value="0">사용 안 함</option>
+            </select></span>
+          </label>
+          <p class="hint idle-hint"></p>
+          <p class="hint power-status" role="status"></p>
+          <div class="editor-actions">
+            <button class="power-undo plain" type="button" disabled>취소</button>
+            <button class="power-save primary" type="button" disabled>화면 설정 전송</button>
+          </div>
+          <div class="ble-settings">
+            <h3>블루투스 페어링</h3>
+            <p class="hint ble-help" aria-live="polite"></p>
+            <div class="editor-actions">
+              <button class="ble-start plain" type="button" disabled>페어링 모드 켜기</button>
+              <button class="ble-connect plain" type="button">Bluetooth 기기 선택</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </article>
+  </template>
+</body>
+</html>

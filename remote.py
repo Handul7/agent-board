@@ -1,0 +1,539 @@
+"""Local admin dashboard and separate authenticated display endpoint."""
+
+import argparse
+import base64
+from contextlib import closing
+import hashlib
+import hmac
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import subprocess
+import threading
+import time
+
+import agent_hub
+import bridge
+import button_mapping
+import custom_art
+import display_power
+import screen_layout
+import touch_mapping
+import wifi_setup
+
+
+WEB = Path(__file__).with_name("dashboard")
+ASSETS = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/portraits.js": ("portraits.js", "text/javascript; charset=utf-8"),
+    "/i18n.js": ("i18n.js", "text/javascript; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/motion.js": ("motion.js", "text/javascript; charset=utf-8"),
+    "/hub.js": ("hub.js", "text/javascript; charset=utf-8"),
+    "/style.css": ("style.css", "text/css; charset=utf-8"),
+    **{f"/{name.lower()}.png": (f"{name.lower()}.png", "image/png") for name in bridge.AVATAR_NAMES},
+}
+TOKEN = re.compile(r"[a-f0-9]{64}\Z")
+BOARD_ONLINE_SECONDS = 22
+PREVIEW_CARDS = [
+    {"badge": 1, "name": "RODI", "state": "WORKING", "title": "ESP32 보드 연결 점검"},
+    {"badge": 2, "name": "JARVIS", "state": "NEEDS YOU", "title": "확인이 필요한 작업"},
+    {"badge": 3, "name": "DOTS", "state": "READY", "title": "외부 Wi-Fi 연결 준비"},
+]
+
+
+class State:
+    def __init__(self, state_dir, codex_root, demo):
+        self.state_dir = state_dir
+        self.codex_root = state_dir / "demo-codex" if demo else codex_root
+        self.demo = demo
+        state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.lock = threading.RLock()
+        self.heartbeats = {}
+        self.cards_cache = {}
+        self.packet_cache = {}
+        self.portraits = {}
+
+    def config(self):
+        try:
+            data = json.loads((self.state_dir / "remote.json").read_text())
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def cards(self, board, selected):
+        with self.lock:
+            cached = self.cards_cache.get(board)
+            if cached and cached[0] == selected and time.monotonic() - cached[1] < 1:
+                return cached[2:]
+            chats = bridge.local_chats(self.codex_root, include_titles=True)
+            hub_enabled = agent_hub.enabled(self.state_dir)
+            snapshot = agent_hub.openclaw_snapshot(self.state_dir) if hub_enabled else {"tasks": []}
+            external = agent_hub.board_tasks(self.state_dir, snapshot)
+            names = [*(chats or ()), *((session, title) for session, title, _, _ in external)]
+            with closing(bridge.database(self.state_dir)) as db:
+                rows = bridge.live_state_rows(db)
+                cards, focus = bridge.roster_cards(db, chats, selected, external, hub_enabled, rows)
+                titles = bridge.card_titles(db, cards, names)
+                sources = bridge.board_sources(db, cards, external)
+                overview = bridge.board_overview(db, names, cards, rows, snapshot["tasks"])
+            previous = self.portraits.get(board)
+            if previous is None:
+                try:
+                    values = json.loads((self.state_dir / f"portraits-{board}.json").read_text())
+                    previous = {int(key): int(value) for key, value in values.items()}
+                except (OSError, ValueError, TypeError, AttributeError):
+                    previous = {}
+            assigned = bridge.assign_portraits(cards, previous)
+            if assigned != previous:
+                screen_layout.write_json(self.state_dir / f"portraits-{board}.json", assigned)
+            self.portraits[board] = assigned
+            data = [{
+                "badge": badge, "name": bridge.AVATAR_NAMES[assigned[badge] - 1],
+                "state": bridge.LABELS[status], "title": titles[badge], "source": sources[badge],
+            } for badge, status in cards]
+            self.cards_cache[board] = selected, time.monotonic(), cards, assigned, data, focus, overview
+            return cards, assigned, data, focus, overview
+
+    def packet(self, board, selected, buttons_version, display_version=0, touch_version=0,
+               supports_priority=False, view_version=0):
+        with self.lock:
+            supports_display = display_version > 0
+            cards, portraits, data, focus, overview = self.cards(board, selected)
+            focus_packet = focus if supports_priority else 0
+            layout = screen_layout.load(self.state_dir, board)
+            buttons = (button_mapping.for_device(button_mapping.load(self.state_dir, board), supports_display, buttons_version)
+                       if buttons_version else None)
+            touch = touch_mapping.load(self.state_dir, board) if touch_version else None
+            power = display_power.load(self.state_dir, board) if supports_display else None
+            manual = display_power.override(self.state_dir, board) if supports_display else None
+            rotation = display_power.rotation_setting(self.state_dir, board) if display_version >= 3 else (0, 0)
+            offset, _ = display_power.timezone()
+            pair = display_power.pairing(self.state_dir, board).get("id") if supports_display else None
+            art = custom_art.load(self.state_dir, board) if display_version >= 4 else None
+            identity = json.dumps([layout, buttons, touch, power, art, manual, offset if supports_display else None, pair, data,
+                                   display_version, rotation, touch_version, focus_packet, overview if view_version else None],
+                                  ensure_ascii=False).encode()
+            key = '"' + hashlib.sha256(identity).hexdigest()[:32] + '"'
+            cache_slot = board, buttons_version, display_version, touch_version, supports_priority, view_version
+            cached = self.packet_cache.get(cache_slot)
+            if cached and cached[0] == key:
+                return cached
+            frames = [screen_layout.encode(layout)]
+            if buttons is not None:
+                frames.append(button_mapping.encode(buttons))
+            if touch is not None:
+                frames.append(touch_mapping.encode(touch, touch_version))
+            if power is not None:
+                frames.append(display_power.encode(power, offset, manual, version=display_version, rotation=rotation))
+            if art is not None:
+                frames.extend(custom_art.frame(slot, art.get(slot)) for slot in custom_art.SLOTS)
+            if pair:
+                frames.append(f"*{pair}\n".encode("ascii"))
+            frames.append(bridge.encode_roster(cards, portraits, focus_packet))
+            for card in data:
+                bitmap = bridge.render_title(bridge.TITLE_RENDERER, card["title"])
+                frames.append(f'^{card["badge"]}:'.encode("ascii") + bitmap + b"\n")
+            if view_version:
+                sources = {card["badge"]: card["source"] for card in data}
+                frames.extend(frame for frame, _ in bridge.overview_frames(overview, sources))
+            result = key, b"".join(frames)
+            self.packet_cache[cache_slot] = result
+            return result
+
+    def status(self):
+        with self.lock:
+            config = self.config()
+            tokens = config.get("tokens") or {}
+            urls = config.get("origin", "")
+            boards = {}
+            for board in screen_layout.BOARDS:
+                seen = self.heartbeats.get(board, {})
+                usb = self.usb_status(board)
+                recent = bool(seen and time.time() - seen["time"] < BOARD_ONLINE_SECONDS)
+                usb_recent = bool(usb and time.time() - usb["time"] < 8)
+                active = seen if recent or not usb_recent else usb
+                cards = active.get("cards")
+                overview = active.get("overview")
+                if cards is None or overview is None:
+                    _, _, current_cards, _, current_overview = self.cards(board, active.get("selected", 0))
+                    if cards is None:
+                        cards = current_cards
+                    if overview is None:
+                        overview = current_overview
+                cache_slot = (board, seen.get("buttonsVersion", 0), seen.get("displayVersion", 0),
+                              seen.get("touchVersion", 0), seen.get("supportsPriority", False),
+                              seen.get("viewVersion", 0))
+                revision = self.packet_cache.get(cache_slot, (None,))[0]
+                layout = screen_layout.load(self.state_dir, board)
+                buttons = button_mapping.load(self.state_dir, board)
+                touch = touch_mapping.load(self.state_dir, board)
+                power = display_power.load(self.state_dir, board)
+                wifi_applied = recent and revision is not None and seen.get("applied") == revision
+                usb_active = not recent and usb_recent
+                art = custom_art.load(self.state_dir, board)
+                boards[board] = {
+                    "method": "wifi" if recent else "usb" if usb_recent else None,
+                    "usbConnected": usb_recent,
+                    "lastMethod": "wifi" if seen else "usb" if usb else None,
+                    "lastSeen": active.get("time"), "selected": active.get("selected"),
+                    "rssi": seen.get("rssi") if recent else None,
+                    "applied": bool((wifi_applied and seen.get("layout") == layout) or
+                                    (usb_active and usb.get("layout") == layout)),
+                    "buttonsApplied": bool((wifi_applied or usb_active) and active.get("buttons") == buttons),
+                    "buttonsVersion": active.get("buttonsVersion", 0) if recent or usb_recent else 0,
+                    "buttonsSaved": (self.state_dir / f"buttons-{board}.json").exists(),
+                    "buttons": buttons,
+                    "touch": touch,
+                    "touchSaved": (self.state_dir / f"touch-{board}.json").exists(),
+                    "touchApplied": bool(active.get("touchVersion", 0) >= 3 and
+                                         (wifi_applied or usb_active) and active.get("touch") == touch),
+                    "supportsTouch": bool(active.get("touchVersion") and (recent or usb_recent)),
+                    "touchVersion": active.get("touchVersion", 0) if recent or usb_recent else 0,
+                    "power": power,
+                    "powerApplied": bool((wifi_applied and seen.get("power") == power) or
+                                         (usb_active and usb.get("power") == power)),
+                    "rotation": display_power.sync_rotation(self.state_dir, board, active.get("screen", {}) if recent or usb_recent else {}),
+                    "powerSaved": (self.state_dir / f"power-{board}.json").exists(),
+                    "screenOverride": display_power.override(self.state_dir, board),
+                    "screen": active.get("screen", {}) if recent or usb_recent else {},
+                    "supportsDisplay": bool(active.get("supportsDisplay") and (recent or usb_recent)),
+                    "displayVersion": active.get("displayVersion", 0) if recent or usb_recent else 0,
+                    "paired": bool(TOKEN.fullmatch(tokens.get(board, ""))),
+                    "layout": layout,
+                    "saved": (self.state_dir / f"layout-{board}.json").exists(),
+                    "view": active.get("view", "agent") if recent or usb_recent else None,
+                    "viewVersion": active.get("viewVersion", 0) if recent or usb_recent else 0,
+                    "overview": overview if recent or usb_recent else None,
+                    "art": art,
+                    "artApplied": bool(active.get("displayVersion", 0) >= 4 and
+                                       (wifi_applied or usb_active) and active.get("art") == art),
+                    "cards": cards or ([{
+                        "badge": 0, "name": "DOTS", "state": "READY", "title": "표시할 채팅 없음",
+                    }] if recent or usb_recent else PREVIEW_CARDS),
+                    "example": not (recent or usb_recent),
+                }
+            return {
+                "host": "연결됨", "demo": self.demo,
+                "origin": urls, "adminOrigin": config.get("adminOrigin", ""),
+                "boards": boards, "now": time.time(), "timezone": display_power.timezone()[1],
+                "hub": self.hub(boards["square"]["cards"]),
+            }
+
+    def hub(self, board_cards):
+        if not agent_hub.enabled(self.state_dir):
+            return {"enabled": False}
+        links = {}
+        chats = bridge.local_chats(self.codex_root, include_titles=True, links=links)
+        titles = dict(chats or ())
+        with closing(bridge.database(self.state_dir)) as db:
+            rows = bridge.live_state_rows(db)
+            active = {session: state for session, state, _ in rows}
+            updated = {session: at for session, _, at in rows}
+            badges = dict(db.execute("SELECT session,badge FROM avatars"))
+            alerts, unread, completed = agent_hub.inbox(db, titles)
+            codex_connection = bridge.codex_connection(db, self.codex_root, chats is not None)
+        for alert in alerts:
+            if alert["source"] == "Codex" and alert["session"] in links:
+                alert["url"] = links[alert["session"]]
+        portraits = {card["badge"]: card["name"] for card in board_cards} if not self.demo else {}
+        states = {bridge.WORKING: "working", bridge.ATTENTION: "attention", bridge.COMPLETE: "complete"}
+        sessions = dict.fromkeys([*active, *(titles.keys())])
+        codex = [{"id": session, "source": "Codex", "agent": portraits.get(badges.get(session), "Codex"),
+                  "title": agent_hub.label(titles.get(session), "Codex 작업"),
+                  "state": states.get(active.get(session), "ready"), "time": updated.get(session, 0),
+                  "url": links.get(session)}
+                 for session in sessions]
+        openclaw = agent_hub.openclaw_snapshot(self.state_dir)
+        openclaw_registered = bool(agent_hub.registration(self.state_dir).get("cli"))
+        if not openclaw_registered:
+            openclaw = {"connection": "setup", "tasks": []}
+        tasks = [*codex, *(dict(task, source="OpenClaw") for task in openclaw["tasks"])]
+        tasks.sort(key=agent_hub.task_order)
+        counts = {kind: sum(task["state"] == kind for task in tasks) for kind in ("attention", "working")}
+        counts["complete"] = completed
+        active_tasks = [task for task in tasks if task["state"] != "ready"]
+        idle_codex = [task for task in codex if task["state"] == "ready"][:5]
+        idle_openclaw = {}
+        active_agents = {task["agent"] for task in active_tasks if task["source"] == "OpenClaw"}
+        for task in tasks:
+            if task["source"] == "OpenClaw" and task["state"] == "ready" and task["agent"] not in active_agents:
+                idle_openclaw.setdefault(task["agent"], task)
+        visible = [*active_tasks[:40], *idle_codex, *list(idle_openclaw.values())[:5]]
+        approval_total = len(agent_hub.APPROVAL_METHODS)
+        return {"enabled": True, "tasks": visible, "counts": counts, "alerts": alerts, "unread": unread,
+                "sources": {"Codex": codex_connection, "OpenClaw": {
+                    "state": openclaw["connection"], "registered": openclaw_registered,
+                    "lastSignal": openclaw.get("seen", 0),
+                    "approvalChecks": openclaw.get("approvalChecks", approval_total if openclaw["connection"] == "connected" else None),
+                    "approvalTotal": approval_total,
+                }}}
+
+    def usb_status(self, board):
+        try:
+            path = "usb-board.json" if board == "square" else f"usb-board-{board}.json"
+            raw = json.loads((self.state_dir / path).read_text())
+            return {"time": float(raw["time"]), "selected": int(raw["selected"]),
+                    "layout": raw.get("layout"), "buttons": raw.get("buttons"), "cards": raw.get("cards"),
+                    "touch": raw.get("touch"), "touchVersion": raw.get("touchVersion", int(bool(raw.get("supportsTouch")))),
+                    "power": raw.get("power"), "art": raw.get("art", {}), "screen": raw.get("screen", {}),
+                    "supportsDisplay": raw.get("supportsDisplay", False), "displayVersion": raw.get("displayVersion", 0),
+                    "buttonsVersion": raw.get("buttonsVersion", 0), "viewVersion": raw.get("viewVersion", 0),
+                    "view": raw.get("view", "agent"), "overview": raw.get("overview")}
+        except (OSError, ValueError, TypeError, KeyError):
+            return {}
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, port, handler, state):
+        super().__init__(("127.0.0.1", port), handler)
+        self.state = state
+
+    def get_request(self):
+        connection, address = super().get_request()
+        connection.settimeout(6)
+        return connection, address
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        return
+
+    def send(self, status, body=b"", content_type="text/plain; charset=utf-8", headers=()):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if status != 304:
+            self.send_header("Content-Length", str(len(body)))
+        for name, value in headers:
+            self.send_header(name, value)
+        self.end_headers()
+        if body:
+            self.wfile.write(body)
+
+    def send_json(self, status, value):
+        self.send(status, json.dumps(value, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+
+
+class Admin(Handler):
+    allow_local_setup = True
+
+    def request_origin(self):
+        port = self.server.server_port
+        host = self.headers.get("Host")
+        if host in {f"127.0.0.1:{port}", f"localhost:{port}"}:
+            return f"http://{host}"
+
+    def do_GET(self):
+        if not self.request_origin():
+            self.send(403)
+        elif self.path == "/api/status":
+            try:
+                self.send_json(200, self.server.state.status())
+            except (OSError, sqlite3.Error):
+                self.send_json(503, {"error": "Codex 상태를 읽을 수 없습니다."})
+        elif self.path in ASSETS:
+            filename, content_type = ASSETS[self.path]
+            data = (WEB / filename).read_bytes()
+            headers = (("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"),)
+            self.send(200, data, content_type, headers)
+        else:
+            self.send(404)
+
+    def do_POST(self):
+        match = re.fullmatch(r"/api/(layout|buttons|touch|power|portrait|rotation|screen|pairing|wifi|wifi-bluetooth|wifi-scan)/(square|round)", self.path)
+        origin = self.request_origin()
+        if not origin or self.headers.get("Origin") != origin:
+            self.send(403)
+            return
+        if not match and self.path not in ("/api/alerts/read", "/api/hub-mode"):
+            self.send(404)
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not (0 < length <= (8192 if match and match[1] == "portrait" else 4096)) or self.headers.get_content_type() != "application/json":
+                raise ValueError("JSON 설정이 필요합니다.")
+            setting = json.loads(self.rfile.read(length))
+            state = self.server.state
+            if self.path == "/api/alerts/read":
+                with closing(bridge.database(state.state_dir)) as db:
+                    agent_hub.mark_read(db, setting)
+                self.send_json(200, {"ok": True})
+                return
+            if self.path == "/api/hub-mode":
+                if not isinstance(setting, dict) or set(setting) != {"enabled"} or type(setting["enabled"]) is not bool:
+                    raise ValueError("표시할 화면을 선택해 주세요.")
+                with state.lock:
+                    screen_layout.write_json(state.state_dir / "hub-mode.json", dict(setting, changedAt=time.time()))
+                    state.cards_cache.clear()
+                self.send_json(200, setting)
+                return
+            kind, board = match.groups()
+            if kind in ("wifi", "wifi-bluetooth", "wifi-scan"):
+                if not self.allow_local_setup or state.demo:
+                    self.send_json(403, {"error": "이 Mac의 로컬 대시보드에서 Wi-Fi를 등록해 주세요."})
+                    return
+                try:
+                    if kind == "wifi-scan":
+                        if setting != {}:
+                            raise ValueError("보드만 선택해 주세요.")
+                        self.send_json(200, {"networks": wifi_setup.scan(board)})
+                        return
+                    if kind == "wifi-bluetooth":
+                        packet = wifi_setup.make_packet(state.config(), board, setting)
+                        self.send_json(200, {"packet": base64.b64encode(packet).decode("ascii")})
+                        return
+                    wifi_setup.provision(state.config(), board, setting)
+                except wifi_setup.BoardUnavailable as error:
+                    self.send_json(409, {"error": str(error)})
+                    return
+                except (OSError, subprocess.SubprocessError, ImportError):
+                    self.send_json(503, {"error": "USB 보드와 통신하지 못했어요. 케이블을 확인해 주세요."})
+                    return
+                self.send_json(200, {"ok": True})
+                return
+            with state.lock:
+                if kind == "pairing":
+                    if setting != {} or not state.status()["boards"][board]["supportsDisplay"]:
+                        raise ValueError("연결된 에이전트 보드에서 페어링 모드를 열 수 있어요.")
+                    setting = display_power.request_pairing(state.state_dir, board)
+                elif kind == "portrait":
+                    setting = custom_art.save(state.state_dir, board, setting)
+                elif kind == "rotation":
+                    setting = display_power.save_rotation(state.state_dir, board, setting)
+                elif kind == "screen":
+                    if (not isinstance(setting, dict) or set(setting) != {"on"} or
+                            type(setting["on"]) is not bool):
+                        raise ValueError("화면 켜기 또는 끄기를 선택하세요.")
+                    setting = display_power.toggle(state.state_dir, board, setting["on"])
+                elif kind == "touch":
+                    setting = touch_mapping.save(state.state_dir, board, setting)
+                else:
+                    options = {"layout": screen_layout, "buttons": button_mapping, "power": display_power}
+                    options[kind].save(state.state_dir, board, setting)
+        except (ValueError, TypeError) as error:
+            self.send_json(400, {"error": str(error)})
+            return
+        except (OSError, sqlite3.Error):
+            self.send_json(503, {"error": "보드 설정을 저장할 수 없습니다."})
+            return
+        self.send_json(200, {kind: setting})
+
+
+class ExternalAdmin(Admin):
+    allow_local_setup = False
+
+    def request_origin(self):
+        config = self.server.state.config()
+        user = config.get("adminUser")
+        origin = config.get("adminOrigin")
+        if user and origin and self.headers.get("Tailscale-User-Login", "").casefold() == user.casefold():
+            return origin
+
+
+class Device(Handler):
+    def do_GET(self):
+        match = re.fullmatch(r"/v1/board/(square|round)", self.path)
+        if not match:
+            self.send(404)
+            return
+        state = self.server.state
+        board = match[1]
+        key = (state.config().get("tokens") or {}).get(board, "")
+        supplied = self.headers.get("Authorization", "")
+        if not isinstance(key, str) or not TOKEN.fullmatch(key) or not hmac.compare_digest(
+            supplied.encode(), ("Bearer " + key).encode()
+        ):
+            self.send(401)
+            return
+        try:
+            selected = int(self.headers.get("X-Board-Selected", "0"))
+            rssi = int(self.headers.get("X-Board-Rssi", "0"))
+        except ValueError:
+            self.send(400)
+            return
+        if not (0 <= selected <= 0xFFFFFFFF and -127 <= rssi <= 0):
+            self.send(400)
+            return
+        applied = self.headers.get("If-None-Match", "")
+        buttons_version = {"1": 1, "2": 2, "3": 3}.get(self.headers.get("X-Board-Buttons"), 0)
+        supports_priority = self.headers.get("X-Board-Priority") == "1"
+        touch_version = {"1": 1, "2": 2, "3": 3, "4": 4}.get(self.headers.get("X-Board-Touch"), 0)
+        view_version = int(self.headers.get("X-Board-Views") == "1")
+        reported_view = self.headers.get("X-Board-View", "agent")
+        view = reported_view if view_version and reported_view in bridge.BOARD_VIEWS else "agent"
+        screen = display_power.device_report(self.headers.get("X-Board-Display", ""))
+        supports_display = bool(screen)
+        display_version = {"2": 2, "3": 3, "4": 4}.get(self.headers.get("X-Board-Display-Version"), 1) if supports_display else 0
+        try:
+            with state.lock:
+                display_power.sync_rotation(state.state_dir, board, screen)
+                revision, packet = state.packet(board, selected, buttons_version, display_version, touch_version,
+                                                supports_priority, view_version)
+                state.heartbeats[board] = {
+                    "time": time.time(), "selected": selected, "rssi": rssi,
+                    "applied": applied if applied == revision else "",
+                    "layout": screen_layout.load(state.state_dir, board),
+                    "buttons": (button_mapping.for_device(button_mapping.load(state.state_dir, board),
+                                                          supports_display, buttons_version)
+                                if buttons_version else None),
+                    "buttonsVersion": buttons_version,
+                    "supportsPriority": supports_priority,
+                    "touch": touch_mapping.load(state.state_dir, board) if touch_version else None,
+                    "touchVersion": touch_version,
+                    "supportsDisplay": supports_display,
+                    "displayVersion": display_version,
+                    "power": display_power.load(state.state_dir, board) if supports_display else None,
+                    "art": custom_art.load(state.state_dir, board) if display_version >= 4 else None,
+                    "screen": screen,
+                    "view": view,
+                    "viewVersion": view_version,
+                }
+        except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError):
+            self.send(503)
+            return
+        self.send(304 if applied == revision else 200, b"" if applied == revision else packet,
+                  headers=(("ETag", revision),))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--state-dir", type=Path, required=True)
+    parser.add_argument("--codex-root", type=Path, default=Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex"))
+    parser.add_argument("--admin-port", type=int, default=8787)
+    parser.add_argument("--device-port", type=int, default=8788)
+    parser.add_argument("--serve-port", type=int, default=8789)
+    parser.add_argument("--demo", action="store_true")
+    options = parser.parse_args()
+    state = State(options.state_dir, options.codex_root, options.demo)
+    stop = threading.Event()
+    integration = threading.Thread(target=agent_hub.monitor, args=(state.state_dir, bridge.database, stop), daemon=True)
+    with (Server(options.admin_port, Admin, state) as admin,
+          Server(options.device_port, Device, state) as device,
+          Server(options.serve_port, ExternalAdmin, state) as external):
+        workers = [threading.Thread(target=service.serve_forever, daemon=True) for service in (device, external)]
+        for thread in workers:
+            thread.start()
+        if not options.demo:
+            integration.start()
+        print(f"Dashboard: http://127.0.0.1:{admin.server_port}", flush=True)
+        try:
+            admin.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            stop.set()
+            for service in (device, external):
+                service.shutdown()
+            for thread in workers:
+                thread.join()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,1102 @@
+const $ = (selector, root = document) => root.querySelector(selector);
+const VARIANTS = {
+  square: {name: boardText("사각형 보드"), device: "AMOLED · 480×480", defaults: {face:[240,227,20],name:[240,67,4],title:[240,423,75],status:[240,387,4]}},
+  round: {name: boardText("원형 보드"), device: "1.75C · AMOLED 466×466", defaults: {face:[240,227,20],name:[240,67,4],title:[240,423,75],status:[240,387,4]}}
+};
+const SIZES = {face:[4,21],name:[2,7],title:[45,110],status:[2,7]};
+const DEFAULT_BUTTONS = {userShort:"next",userLong:"wifi",bootShort:"previous",bootLong:"connection",powerShort:"rotate"};
+const BUTTONS = Object.keys(DEFAULT_BUTTONS);
+const DEFAULT_TOUCH = {tap:"none",doubleTap:"first",hold:"connection",up:"alerts",down:"home",left:"next",right:"previous",tapLeft:"previous",tapRight:"next"};
+const TOUCH_DEAD_ZONE_PERCENT = 4;
+const TOUCH_LABELS = {tapLeft:boardText("왼쪽 터치"),tapRight:boardText("오른쪽 터치"),doubleTap:boardText("두 번 터치"),hold:boardText("길게 누르기"),up:boardText("위로 스와이프"),down:boardText("아래로 스와이프"),left:boardText("왼쪽으로 스와이프"),right:boardText("오른쪽으로 스와이프")};
+const ACTIONS = {none:boardText("동작 없음"),next:boardText("다음 채팅"),previous:boardText("이전 채팅"),wifi:boardText("Wi-Fi 설정 화면"),first:boardText("첫 채팅"),
+  connection:boardText("연결 상태 화면"),pair:boardText("블루투스 페어링"),home:boardText("전체 현황"),alerts:boardText("최근 알림")};
+const DEFAULT_POWER = {mode:"on",brightness:55,on:480,off:1380,idle:120};
+const BLE_SERVICE = "87347a44-f791-4c5b-8d8c-45366063c2a9";
+const BLE_INFO = "dd5db409-456d-4c51-ba0d-7767606a9867";
+const BLE_WIFI = "a32f5a7f-f210-483d-85b8-383154f89f18";
+const BLE_WIFI_SCAN = "a32f5a7f-f210-483d-85b8-383154f89f19";
+const KEY_LABELS = {
+  square: [boardText("GPIO18 짧게"),boardText("GPIO18 길게"),boardText("BOOT 짧게"),boardText("BOOT 길게"),boardText("PWR 짧게")],
+  round: [null,null,boardText("BOOT 짧게"),boardText("BOOT 길게"),boardText("PWR 짧게")]
+};
+const STATES = {"READY":"ready","WORKING":"working","NEEDS YOU":"attention","COMPLETE":"complete","OFFLINE":"offline"};
+const STATE_LABELS = {"READY":"Ready","WORKING":"Working","NEEDS YOU":"Check","COMPLETE":"Done","OFFLINE":"Offline"};
+const DESIGN_OVERVIEWS = {
+  "READY": {attention:0,working:0,ready:4,complete:0},
+  "": {attention:1,working:2,ready:1,complete:0},
+  "WORKING": {attention:0,working:2,ready:1,complete:0},
+  "NEEDS YOU": {attention:1,working:2,ready:1,complete:0},
+  "COMPLETE": {attention:0,working:0,ready:3,complete:1}
+};
+const DESIGN_ALERTS = [
+  {kind:"attention",title:boardText("보고서 발송"),age:"3 min ago"},
+  {kind:"complete",title:boardText("문서 정리"),age:"12 min ago"}
+];
+const BOARD_ALERT_LABELS = {attention:STATE_LABELS["NEEDS YOU"],complete:STATE_LABELS.COMPLETE,failed:"Failed"};
+const PREVIEW_CONTROLS = {previewMode:"[data-preview-mode]", previewPage:"[data-preview-page]", previewState:"[data-preview-state]"};
+const PREVIEW_PANELS = {
+  connection:["Connection",""],
+  wifi:["Wi-Fi setup","Wi-Fi setup is open on the board."],
+  pairing:["Bluetooth pairing","Check the code on the board."]
+};
+const EMPTY_CARDS = [
+  {badge:1,name:"RODI",state:"WORKING",title:boardText("ESP32 보드 연결 점검")},
+  {badge:2,name:"JARVIS",state:"NEEDS YOU",title:boardText("확인이 필요한 작업")},
+  {badge:3,name:"DOTS",state:"READY",title:boardText("외부 Wi-Fi 연결 준비")}
+];
+const exact = (layoutA, layoutB) => Object.keys(SIZES).every(key =>
+  layoutA[key].every((value, index) => value === layoutB[key][index]));
+const clone = layout => JSON.parse(JSON.stringify(layout));
+const timeFormat = new Intl.DateTimeFormat(boardLocale, {timeStyle:"medium"});
+const seenAt = value => value ? timeFormat.format(new Date(value * 1000)) : boardText("기록 없음");
+const timeAgo = value => {
+  if (!(value > 0)) return "";
+  const minutes = Math.max(0, Math.floor(((latest?.now || Date.now() / 1000) - value) / 60));
+  if (!minutes) return "Just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)} h ago`;
+  return `${Math.floor(minutes / 1440)} d ago`;
+};
+const methodLabel = method => method === "wifi" ? "Wi-Fi · Funnel" : method === "usb" ? "USB" : "";
+const minutes = value => value ? Number(value.slice(0, 2))*60 + Number(value.slice(3)) : null;
+const asTime = value => value === null ? "" :
+  [Math.floor(value / 60), value % 60].map(number => String(number).padStart(2, "0")).join(":");
+let latest;
+let updating = false;
+let messageTimer;
+
+function notice(text) {
+  const banner = $("#notice");
+  banner.hidden = false;
+  banner.textContent = text;
+  clearTimeout(messageTimer);
+  messageTimer = setTimeout(() => { banner.hidden = true; }, 4500);
+}
+function statusOf(data) {
+  if (data.method) return [boardText("연결됨"), "live"];
+  return data.lastSeen ? [boardText("오프라인"), "offline"] : [boardText("연결 대기"), "waiting"];
+}
+
+class BoardView {
+  constructor(id, config) {
+    this.id = id;
+    this.config = config;
+    this.part = "face";
+    this.previewBadge = null;
+    this.previewMode = "live";
+    this.previewPage = "home";
+    this.previewState = "";
+    this.activeEditor = null;
+    this.saved = clone(config.defaults);
+    this.draft = clone(this.saved);
+    this.liveLayout = clone(this.saved);
+    this.savedButtons = {...DEFAULT_BUTTONS};
+    this.draftButtons = {...DEFAULT_BUTTONS};
+    this.savedTouch = {...DEFAULT_TOUCH};
+    this.draftTouch = {...DEFAULT_TOUCH};
+    this.savedPower = {...DEFAULT_POWER};
+    this.draftPower = {...DEFAULT_POWER};
+    this.data = {cards:EMPTY_CARDS, example:true};
+    this.root = $("#board-template").content.firstElementChild.cloneNode(true);
+    this.root.classList.add(id);
+    $("h2", this.root).textContent = config.name;
+    $(".device", this.root).textContent = config.device;
+    this.screen = $(".screen", this.root);
+    this.editors = {layout: $(".layout-editor", this.root), buttons: $(".button-editor", this.root),
+      touch: $(".touch-editor", this.root), power: $(".power-editor", this.root),
+      wifi: $(".wifi-editor", this.root), rotation: $(".rotation-editor", this.root), art: $(".art-editor", this.root)};
+    this.settingToggles = Object.fromEntries(Object.keys(this.editors).map(key => {
+      const panel = this.editors[key];
+      const toggle = $("[data-settings=" + key + "]", this.root);
+      panel.id = this.id + "-" + key + "-settings";
+      toggle.setAttribute("aria-controls", panel.id);
+      toggle.addEventListener("click", () => this.openSettings(this.activeEditor === key ? null : key));
+      return [key, toggle];
+    }));
+    this.artSlot = $(".art-character", this.root);
+    this.artFile = $(".art-file", this.root);
+    this.artSave = $(".art-save", this.root);
+    this.artReset = $(".art-reset", this.root);
+    this.artCanvas = $(".art-preview", this.root);
+    for (const actor of BoardMotion.actors) this.artSlot.add(new Option(actor.toUpperCase(), actor));
+    this.artSlot.addEventListener("change", () => {
+      this.artDraft = null;
+      this.artFile.value = "";
+      this.artMessage = "";
+      this.paintArt();
+    });
+    this.artFile.addEventListener("change", () => this.previewPortrait());
+    this.artSave.addEventListener("click", () => this.savePortrait(this.artDraft?.pixels));
+    this.artReset.addEventListener("click", () => this.savePortrait(null));
+    this.rotationField = $(".rotation-angle", this.root);
+    this.rotationSave = $(".rotation-save", this.root);
+    this.rotationField.addEventListener("change", () => this.paint());
+    this.rotationSave.addEventListener("click", () => this.saveRotation());
+    this.wifiForm = $(".wifi-form", this.root);
+    this.wifiNetworks = [];
+    this.wifiPicker = $(".wifi-networks", this.wifiForm);
+    this.wifiName = $(".wifi-name", this.wifiForm);
+    this.wifiPassword = $(".wifi-password", this.wifiForm);
+    this.wifiPicker.addEventListener("change", () => this.paintWifi());
+    $(".wifi-scan", this.wifiForm).addEventListener("click", () => this.scanWifi());
+    $(".wifi-boot", this.wifiForm).addEventListener("click", () => this.openSettings("buttons"));
+    this.wifiForm.addEventListener("submit", event => {
+      event.preventDefault();
+      this.saveWifi();
+    });
+    this.keyStatus = $(".button-state", this.root);
+    this.keySend = $(".key-send", this.root);
+    this.keyUndo = $(".key-undo", this.root);
+    $(".key-hint", this.root).textContent = id === "square"
+      ? boardText("GPIO18은 +/KEY, BOOT는 − 버튼이에요. 길게 누르기는 약 1.4초입니다.")
+      : boardText("충전기에 연결한 보드에서 화면을 깨우고 오른쪽 아래 BOOT를 약 1.4초 누르면 Wi-Fi 설정이 열려요.");
+    this.keyFields = Object.fromEntries(BUTTONS.flatMap((slot, index) => {
+      const label = KEY_LABELS[id][index];
+      if (!label) return [];
+      return [[slot, this.actionField(".button-editor .key-settings", label, value => {
+        this.draftButtons[slot] = value;
+        this.paintButtons();
+      })]];
+    }));
+    this.touchFields = Object.entries(TOUCH_LABELS).map(([slot, label]) => this.actionField(".touch-settings", label, value => {
+      this.draftTouch[slot] = value;
+      this.paintTouch();
+    }));
+    $(".touch-reset", this.root).addEventListener("click", () => { this.draftTouch = {...DEFAULT_TOUCH}; this.paintTouch(); });
+    $(".touch-undo", this.root).addEventListener("click", () => { this.draftTouch = {...this.savedTouch}; this.paintTouch(); });
+    $(".touch-send", this.root).addEventListener("click", () => this.sendTouch());
+    this.controls = [$(".x", this.root), $(".y", this.root), $(".size", this.root)];
+    this.outputs = [$(".x-value", this.root), $(".y-value", this.root), $(".size-value", this.root)];
+    for (const button of this.root.querySelectorAll("[data-tab]")) {
+      button.addEventListener("click", () => { this.part = button.dataset.tab; this.paint(); });
+    }
+    this.controls.forEach((control, index) => control.addEventListener("input", () => {
+      this.draft[this.part][index] = Number(control.value);
+      this.paint();
+    }));
+    for (const part of this.root.querySelectorAll("[data-part]")) {
+      part.addEventListener("pointerdown", event => this.startDrag(event, part));
+      part.addEventListener("pointermove", event => this.drag(event));
+      const done = () => { this.dragStart = null; };
+      part.addEventListener("pointerup", done);
+      part.addEventListener("pointercancel", done);
+      part.addEventListener("click", () => {
+        if (this.activeEditor === "layout") { this.part = part.dataset.part; this.paint(); }
+      });
+    }
+    this.screen.addEventListener("pointerdown", event => {
+      if (!event.isPrimary || event.button !== 0 || this.previewMode !== "design" ||
+          this.screen.classList.contains("editing") || this.activeEditor === "rotation") return;
+      this.swipeStart = {id:event.pointerId, x:event.clientX, y:event.clientY, time:performance.now()};
+      this.screen.setPointerCapture(event.pointerId);
+    });
+    this.screen.addEventListener("pointerup", event => {
+      const start = this.swipeStart;
+      if (start?.id !== event.pointerId) return;
+      this.swipeStart = null;
+      const dx = event.clientX - start.x;
+      const dy = event.clientY - start.y;
+      if (Math.abs(dy) >= 24 && Math.abs(dy) > Math.abs(dx) * 1.25) this.previewGesture(dy < 0 ? "up" : "down");
+      else if (Math.abs(dx) >= 24 && Math.abs(dx) > Math.abs(dy) * 1.25) this.previewGesture(dx < 0 ? "left" : "right");
+      else if (Math.abs(dx) < 15 && Math.abs(dy) < 15) {
+        const rect = this.screen.getBoundingClientRect();
+        const position = (start.x - rect.left) / rect.width;
+        const tap = position < (100 - TOUCH_DEAD_ZONE_PERCENT) / 200 ? "tapLeft"
+          : position >= (100 + TOUCH_DEAD_ZONE_PERCENT) / 200 ? "tapRight" : "tap";
+        this.previewGesture(performance.now() - start.time >= 800 ? "hold" : tap);
+      }
+    });
+    this.screen.addEventListener("lostpointercapture", () => { this.swipeStart = null; });
+    $(".previous", this.root).addEventListener("click", () => this.step(-1));
+    $(".next", this.root).addEventListener("click", () => this.step(1));
+    for (const [field, selector] of Object.entries(PREVIEW_CONTROLS)) {
+      for (const button of this.root.querySelectorAll(selector)) {
+        button.addEventListener("click", () => {
+          this[field] = button.dataset[field];
+          this.paint();
+        });
+      }
+    }
+    $(".reset", this.root).addEventListener("click", () => { this.draft = clone(config.defaults); this.paint(); });
+    $(".undo", this.root).addEventListener("click", () => { this.draft = clone(this.saved); this.paint(); });
+    $(".send", this.root).addEventListener("click", () => this.send());
+    $(".key-reset", this.root).addEventListener("click", () => {
+      this.draftButtons = {...DEFAULT_BUTTONS};
+      this.paintButtons();
+    });
+    this.keyUndo.addEventListener("click", () => {
+      this.draftButtons = {...this.savedButtons};
+      this.paintButtons();
+    });
+    this.keySend.addEventListener("click", () => this.sendButtons());
+    this.powerFields = {
+      mode: $(".power-mode", this.root), brightness: $(".brightness", this.root),
+      on: $(".power-on", this.root), off: $(".power-off", this.root), idle: $(".power-idle", this.root)
+    };
+    for (const [key, input] of Object.entries(this.powerFields)) {
+      input.addEventListener("input", () => {
+        this.draftPower[key] = key === "mode" ? input.value :
+          key === "brightness" || key === "idle" ? Number(input.value) : minutes(input.value);
+        this.paintPower();
+      });
+    }
+    $(".power-toggle", this.root).addEventListener("click", () => this.togglePower());
+    $(".power-save", this.root).addEventListener("click", () => this.savePower());
+    $(".power-undo", this.root).addEventListener("click", () => {
+      this.draftPower = {...this.savedPower};
+      this.paintPower();
+    });
+    $(".ble-start", this.root).addEventListener("click", () => this.startPairing());
+    $(".ble-connect", this.root).addEventListener("click", () => this.connectBluetooth());
+    $("#boards").append(this.root);
+    this.paint();
+  }
+  actionField(container, name, onChange) {
+    const label = document.createElement("label");
+    label.className = "key-setting";
+    const text = document.createElement("span");
+    text.className = "key-label";
+    text.textContent = name;
+    const wrap = document.createElement("span");
+    wrap.className = "key-select";
+    const select = document.createElement("select");
+    select.setAttribute("aria-label", name);
+    for (const [value, action] of Object.entries(ACTIONS)) select.add(new Option(action, value));
+    if (container === ".button-editor .key-settings") select.add(new Option(boardText("화면 90° 회전"), "rotate"));
+    select.addEventListener("change", () => onChange(select.value));
+    wrap.append(select);
+    label.append(text, wrap);
+    $(container, this.root).append(label);
+    return select;
+  }
+  previewGesture(gesture) {
+    const mapping = this.activeEditor === "touch" ? this.draftTouch : this.savedTouch;
+    if (["tapLeft", "tap", "tapRight"].includes(gesture) && mapping.doubleTap !== "none") {
+      if (this.previewTap) {
+        const previous = this.previewTap;
+        clearTimeout(previous.timer);
+        this.previewTap = null;
+        if (previous.gesture === gesture) return this.previewAction(mapping.doubleTap);
+        this.previewAction(previous.action);
+      }
+      const action = mapping[gesture];
+      this.previewTap = {
+        gesture, action, timer: setTimeout(() => {
+          this.previewTap = null;
+          this.previewAction(action);
+        }, 240)
+      };
+      return;
+    }
+    this.previewAction(mapping[gesture]);
+  }
+  previewAction(action) {
+    if (action === "next" || action === "previous") this.step(action === "next" ? 1 : -1);
+    else if (action === "first") this.step(-this.activeIndex());
+    else if (["home", "alerts"].includes(action)) {
+      this.previewPage = action;
+      this.paint();
+    } else if (PREVIEW_PANELS[action]) {
+      this.previewPage = action;
+      this.paint();
+    }
+  }
+  openSettings(key) {
+    this.activeEditor = key;
+    if (key === "rotation") {
+      this.rotationField.value = String(this.data.rotation ?? 0);
+      this.rotationError = "";
+      if (!this.data.method) this.previewMode = "design";
+    }
+    if (key === "layout" || key === "touch") {
+      this.previewMode = "design";
+      this.previewPage = key === "layout" ? "agent" : "home";
+    }
+    for (const [name, panel] of Object.entries(this.editors)) {
+      panel.hidden = name !== key;
+      this.settingToggles[name].setAttribute("aria-expanded", String(name === key));
+    }
+    this.paint();
+  }
+  startDrag(event, part) {
+    if (this.activeEditor !== "layout" || this.previewMode !== "design" || event.button !== 0) return;
+    this.part = part.dataset.part;
+    const [x,y] = this.draft[this.part];
+    this.dragStart = [event.clientX,event.clientY,x,y,this.screen.clientWidth];
+    part.setPointerCapture(event.pointerId);
+    this.paint();
+  }
+  drag(event) {
+    if (!this.dragStart) return;
+    const [px,py,x,y,width] = this.dragStart;
+    const fit = value => Math.max(0, Math.min(480, Math.round(value)));
+    this.draft[this.part][0] = fit(x + (event.clientX - px) * 480 / width);
+    this.draft[this.part][1] = fit(y + (event.clientY - py) * 480 / width);
+    this.paint();
+  }
+  activeIndex() {
+    const {cards, selected} = this.data;
+    if (this.previewBadge !== null) {
+      const index = cards.findIndex(card => card.badge === this.previewBadge);
+      if (index >= 0) return index;
+      this.previewBadge = null;
+    }
+    return Math.max(0,cards.findIndex(card => card.badge === selected));
+  }
+  step(amount) {
+    const count = this.data.cards.length;
+    const card = this.data.cards[(this.activeIndex() + amount + count) % count];
+    this.previewBadge = card.badge === this.data.selected ? null : card.badge;
+    this.previewPage = "agent";
+    this.paint();
+  }
+  update(data) {
+    if (!this.rotationBusy && Number(this.rotationField.value) === (this.data.rotation ?? 0))
+      this.rotationField.value = String(data.rotation ?? 0);
+    const dirty = !exact(this.draft, this.saved);
+    const dirtyButtons = this.buttonsDirty();
+    const dirtyTouch = this.touchDirty();
+    const dirtyPower = this.powerDirty();
+    this.saved = clone(data.layout);
+    if (data.applied || !data.saved) this.liveLayout = clone(data.layout);
+    if (!dirty) this.draft = clone(data.layout);
+    this.savedButtons = {...(data.buttons || DEFAULT_BUTTONS)};
+    if (!dirtyButtons) this.draftButtons = {...this.savedButtons};
+    this.savedTouch = {...DEFAULT_TOUCH, ...data.touch, tap:"none"};
+    if (!dirtyTouch) this.draftTouch = {...this.savedTouch};
+    this.savedPower = {...DEFAULT_POWER, ...data.power};
+    if (!dirtyPower) this.draftPower = {...this.savedPower};
+    this.data = data;
+    this.paint();
+  }
+  paint() {
+    const data = this.data;
+    const [label, state] = statusOf(data);
+    const tag = $(".connection", this.root);
+    tag.className = `connection pill ${state}`;
+    tag.textContent = label;
+    $(".method", this.root).textContent = methodLabel(data.method) || (data.lastMethod ? methodLabel(data.lastMethod) + boardText(" · 마지막") : boardText("미연결"));
+    $(".seen", this.root).textContent = seenAt(data.lastSeen);
+    const dirty = !exact(this.draft,this.saved);
+    const applied = $(".applied", this.root);
+    applied.dataset.state = dirty || (data.saved && !data.applied) ? "pending" : data.applied ? "applied" : "";
+    applied.textContent = dirty ? boardText("편집 중")
+      : data.applied ? boardText("보드 적용 확인") : data.saved ? data.method ? boardText("보드 응답 대기") : boardText("저장 · 연결 대기") : boardText("기본 배치");
+    this.settingToggles.layout.dataset.dirty = String(dirty);
+    this.paintPreview();
+    this.root.querySelectorAll("[data-tab]").forEach(button =>
+      button.setAttribute("aria-pressed", String(button.dataset.tab === this.part)));
+    const [minimum, maximum] = SIZES[this.part];
+    this.controls[2].min = minimum;
+    this.controls[2].max = maximum;
+    this.controls.forEach((element,index) => { element.value = this.draft[this.part][index]; });
+    this.outputs.forEach((output,index) => { output.textContent = this.controls[index].value; });
+    $(".send", this.root).disabled = !dirty || this.sending || !latest;
+    $(".undo", this.root).disabled = !dirty;
+    this.paintButtons();
+    this.paintTouch();
+    this.paintPower();
+    this.paintRotation();
+    this.paintArt();
+    this.paintWifi();
+  }
+  paintArt() {
+    if (this.activeEditor !== "art") return;
+    const slot = this.artSlot.value;
+    const saved = this.data.art?.[slot];
+    BoardPortraits.attach(this.artCanvas, slot, "ready", this.artDraft?.pixels || saved);
+    this.artSave.disabled = !latest || this.artBusy || !this.artDraft;
+    this.artReset.disabled = !latest || this.artBusy || !saved;
+    $(".art-state", this.root).textContent = this.artMessage
+      || (this.data.method && this.data.displayVersion < 4
+        ? boardText("이미지 적용에는 새 보드 펌웨어가 필요해요.")
+        : saved ? boardText(this.data.artApplied ? "보드에서 이미지를 확인했어요." : "저장됨 · 보드 연결 후 반영")
+        : "");
+  }
+  async previewPortrait() {
+    const file = this.artFile.files[0];
+    const slot = this.artSlot.value;
+    this.artDraft = null;
+    this.artMessage = "";
+    if (!file) { this.paintArt(); return; }
+    try {
+      const pixels = await BoardPortraits.encode(file);
+      if (this.artFile.files[0] !== file || this.artSlot.value !== slot) return;
+      this.artDraft = {pixels};
+    } catch {
+      if (this.artFile.files[0] === file) {
+        this.artFile.value = "";
+        this.artMessage = boardText("이미지를 불러오지 못했어요.");
+      }
+    }
+    this.paintArt();
+  }
+  async savePortrait(pixels) {
+    if (pixels === undefined || this.artBusy) return;
+    this.artBusy = true;
+    this.artMessage = "";
+    this.artSlot.disabled = this.artFile.disabled = true;
+    this.paintArt();
+    try {
+      await this.requestPower("portrait", {name:this.artSlot.value, pixels});
+      this.artFile.value = "";
+      this.artDraft = null;
+      notice(boardText(pixels === null ? "기본 이미지가 적용됐어요." : "이미지를 저장했어요."));
+      await refresh();
+    } catch (error) {
+      this.artMessage = boardText(error.message || "이미지를 저장하지 못했어요.");
+    } finally {
+      this.artBusy = false;
+      this.artSlot.disabled = this.artFile.disabled = false;
+      this.paint();
+    }
+  }
+  paintRotation() {
+    const desired = this.data.rotation ?? 0;
+    const reported = this.data.screen?.rotation;
+    const compatible = !this.data.method || this.data.displayVersion >= 3;
+    const angle = Number(this.rotationField.value);
+    this.rotationSave.disabled = !latest || !compatible || this.rotationBusy || angle === desired;
+    this.rotationField.disabled = this.rotationBusy;
+    $(".rotation-state", this.root).textContent = this.rotationError
+      || (this.rotationBusy ? boardText("회전을 적용하고 있어요.")
+        : !compatible ? boardText("실물에 적용하려면 보드의 펌웨어 업데이트가 필요해요.")
+        : reported === desired ? boardPhrase`보드 적용 확인 · ${reported}°`
+        : boardPhrase`${desired}° 저장됨 · 보드 적용 대기`);
+  }
+  async saveRotation() {
+    if (this.rotationSave.disabled) return;
+    this.rotationBusy = true;
+    this.rotationError = "";
+    this.paintRotation();
+    try {
+      await this.requestPower("rotation", {angle:Number(this.rotationField.value)});
+      await refresh();
+    } catch (error) {
+      this.rotationError = boardText(error.message);
+    } finally {
+      this.rotationBusy = false;
+      this.paint();
+    }
+  }
+  paintWifi() {
+    const {method, usbConnected, paired} = this.data;
+    const local = ["127.0.0.1", "localhost"].includes(location.hostname);
+    const bluetooth = Boolean(navigator.bluetooth?.requestDevice);
+    const enabled = Boolean(local && latest?.origin && paired && (usbConnected || bluetooth) && !this.wifiBusy);
+    const selected = this.wifiNetworks[this.wifiPicker.value];
+    $(".wifi-network-picker", this.wifiForm).hidden = !this.wifiNetworks.length;
+    $(".wifi-manual", this.wifiForm).hidden = Boolean(selected);
+    this.wifiName.required = !selected;
+    const scan = $(".wifi-scan", this.wifiForm);
+    const usbScan = this.id === "square" && usbConnected;
+    scan.disabled = !local || !paired || this.wifiBusy || !(usbScan || (bluetooth && method !== "wifi"));
+    $(".wifi-boot", this.wifiForm).hidden = usbScan;
+    scan.textContent = this.wifiNetworks.length ? boardText("다시 찾기") : boardText("주변 Wi-Fi 찾기");
+    for (const field of [this.wifiPicker, this.wifiName, this.wifiPassword, $(".wifi-save", this.wifiForm)]) {
+      field.disabled = !enabled;
+    }
+    this.wifiPassword.required = Boolean(selected?.secured);
+    if (selected && !selected.secured) {
+      this.wifiPassword.value = "";
+      this.wifiPassword.disabled = true;
+    }
+    $(".wifi-save", this.wifiForm).textContent = usbConnected && !this.wifiBluetooth?.device.gatt.connected
+      ? boardText("USB로 등록") : boardText("블루투스로 등록");
+    $(".wifi-connection", this.root).textContent = method === "wifi" ? boardText("연결됨 · Wi-Fi로 작업 상태를 받고 있어요.")
+      : usbConnected ? boardText("USB 연결됨") : boardText("보드 오프라인");
+    $(".wifi-state", this.wifiForm).textContent = this.wifiResult || (!local ? boardText("이 Mac의 로컬 대시보드에서 Wi-Fi를 등록하세요.")
+      : !latest?.origin ? boardText("보드가 접속할 Tailscale HTTPS 주소를 먼저 설정해 주세요.")
+      : !paired ? boardText("보드용 연결 설정을 먼저 만들어 주세요.")
+      : usbScan ? boardText("버튼을 누르면 USB로 보드 주변의 2.4GHz Wi-Fi를 찾을 수 있어요.")
+      : bluetooth && method !== "wifi" ? boardText("보드 화면을 깨우고 BOOT를 길게 눌러 ‘WI-FI SETUP’을 연 뒤 주변 Wi-Fi를 찾아보세요.")
+      : usbConnected ? boardText("2.4GHz Wi-Fi 이름을 직접 입력해 USB로 등록할 수 있어요.")
+      : method === "wifi" ? boardText("다른 장소에 도착해 보드가 오프라인이면 주변 Wi-Fi를 찾을 수 있어요.")
+      : boardText("블루투스 등록은 같은 Mac의 Chrome에서 대시보드를 열어 주세요."));
+  }
+  async saveWifi() {
+    if ($(".wifi-save", this.wifiForm).disabled) return;
+    const selected = this.wifiNetworks[this.wifiPicker.value];
+    const body = JSON.stringify({ssid:selected?.ssid ?? this.wifiName.value, password:this.wifiPassword.value});
+    const usb = this.data.usbConnected && !this.wifiBluetooth?.device.gatt.connected;
+    this.wifiPassword.value = "";
+    this.wifiBusy = true;
+    this.wifiResult = usb ? boardText("USB로 Wi-Fi 설정을 전송하고 있어요.") : boardText("목록에서 보드를 선택하세요.");
+    this.paintWifi();
+    try {
+      if (usb) await this.requestWifiSettings("wifi", body);
+      else await this.sendWifiByBluetooth(body);
+      this.wifiName.value = "";
+      this.setWifiNetworks([]);
+      this.wifiResult = usb ? boardText("보드에 저장했어요. USB를 빼고 충전기에 연결한 뒤 연결 상태를 확인하세요.")
+        : boardText("보드에 저장했어요. 재시작한 뒤 위의 연결 상태를 확인하세요.");
+      await refresh();
+    } catch (error) {
+      this.wifiResult = boardText(error.message);
+    } finally {
+      this.wifiBusy = false;
+      this.paintWifi();
+    }
+  }
+  async requestWifiSettings(route, body) {
+    const response = await fetch(`/api/${route}/${this.id}`, {
+      method:"POST", headers:{"Content-Type":"application/json"}, body
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || boardText("Wi-Fi 설정을 준비하지 못했어요."));
+    return data;
+  }
+  setWifiNetworks(networks) {
+    this.wifiNetworks = networks;
+    this.wifiPicker.replaceChildren(...networks.map(({ssid, secured}, index) =>
+      new Option(secured ? ssid : ssid + boardText(" · 개방형"), String(index))),
+      new Option(boardText("직접 입력 · 숨김 네트워크"), ""));
+    if (networks.length) this.wifiPicker.value = "0";
+  }
+  async scanWifi() {
+    this.wifiBusy = true;
+    const usb = this.id === "square" && this.data.usbConnected;
+    this.wifiResult = usb ? boardText("보드가 USB로 주변 Wi-Fi를 검색하고 있어요.") : boardText("목록에서 에이전트 보드를 선택하세요.");
+    this.paintWifi();
+    try {
+      const networks = usb
+        ? (await this.requestWifiSettings("wifi-scan", "{}")).networks
+        : await this.scanWifiByBluetooth();
+      this.setWifiNetworks(networks);
+      this.wifiResult = networks.length ? boardText("네트워크를 선택하고 비밀번호를 입력하세요.")
+        : boardText("주변 네트워크를 찾지 못했어요. 다시 찾거나 이름을 직접 입력하세요.");
+    } catch (error) {
+      this.wifiResult = boardText(error.message);
+    } finally {
+      this.wifiBusy = false;
+      this.paintWifi();
+    }
+  }
+  async scanWifiByBluetooth() {
+    let bluetooth;
+    try {
+      bluetooth = await this.openWifiBluetooth();
+      const scan = await bluetooth.service.getCharacteristic(BLE_WIFI_SCAN).catch(() => {
+        throw new Error(boardText("이 보드에서 주변 Wi-Fi 검색을 쓰려면 펌웨어 업데이트가 필요해요."));
+      });
+      this.wifiResult = boardText("보드가 주변 2.4GHz Wi-Fi를 찾고 있어요.");
+      this.paintWifi();
+      const encoder = new TextEncoder();
+      await scan.writeValueWithResponse(encoder.encode("scan"));
+      const until = Date.now() + 20000;
+      let status;
+      do {
+        await new Promise(resolve => setTimeout(resolve, 300));
+        status = await scan.readValue();
+        if (status.getUint8(0) !== 1) break;
+      } while (Date.now() < until);
+      if (status.getUint8(0) !== 2 || status.byteLength !== 2)
+        throw new Error(boardText("보드가 검색을 끝내지 못했어요. ‘WI-FI SETUP’을 다시 열어 주세요."));
+      const networks = [];
+      const decoder = new TextDecoder();
+      for (let index = 0; index < status.getUint8(1); ++index) {
+        const command = String.fromCharCode(65 + index);
+        await scan.writeValueWithResponse(encoder.encode(command + "0"));
+        const head = await scan.readValue();
+        if (head.byteLength < 3 || head.getUint8(0) !== 16) throw new Error(boardText("검색 목록을 받지 못했어요."));
+        const bytes = new Uint8Array(32);
+        const first = new Uint8Array(head.buffer, head.byteOffset + 2, head.byteLength - 2);
+        bytes.set(first);
+        let length = first.length;
+        if (length === 18) {
+          await scan.writeValueWithResponse(encoder.encode(command + "1"));
+          const tail = await scan.readValue();
+          if (tail.byteLength < 2 || tail.getUint8(0) !== 16) throw new Error(boardText("검색 목록을 받지 못했어요."));
+          const last = new Uint8Array(tail.buffer, tail.byteOffset + 2, tail.byteLength - 2);
+          bytes.set(last, length);
+          length += last.length;
+        }
+        networks.push({ssid:decoder.decode(bytes.subarray(0,length)), secured:Boolean(head.getUint8(1))});
+      }
+      return networks;
+    } catch (error) {
+      if (bluetooth?.device.gatt.connected) bluetooth.device.gatt.disconnect();
+      throw error;
+    }
+  }
+  async openWifiBluetooth() {
+    if (this.wifiBluetooth?.device.gatt.connected) return this.wifiBluetooth;
+    const name = this.id === "round" ? "Agent Board Round" : "Agent Board Square";
+    let device;
+    let characteristic;
+    let service;
+    try {
+      device = await navigator.bluetooth.requestDevice({filters:[{name, services:[BLE_SERVICE]}]});
+      const server = await device.gatt.connect();
+      service = await server.getPrimaryService(BLE_SERVICE);
+      characteristic = await service.getCharacteristic(BLE_WIFI);
+      this.wifiResult = boardText("Mac에서 페어링을 요청하면 보드에 표시된 코드를 입력하세요.");
+      this.paintWifi();
+      const until = Date.now() + 90000;
+      let status;
+      for (;;) {
+        try {
+          status = await characteristic.readValue();
+          break;
+        } catch (error) {
+          if (!server.connected || Date.now() >= until) throw error;
+          await new Promise(resolve => setTimeout(resolve, 950));
+        }
+      }
+      if (status.getUint8(0) === 4)
+        throw new Error(boardText("보드에 ‘WI-FI SETUP’이 보일 때만 검색할 수 있어요. BOOT를 길게 눌러 다시 열어 주세요."));
+    } catch (error) {
+      if (device?.gatt.connected) device.gatt.disconnect();
+      if (error.message.startsWith(boardText("보드에 ‘WI-FI SETUP’"))) throw error;
+      if (!device && error.name === "NotFoundError")
+        throw new Error(boardText("보드 선택을 완료하지 않았어요. ‘WI-FI SETUP’ 화면을 열고 다시 시도하세요."));
+      throw new Error(boardText("보드의 ‘WI-FI SETUP’ 화면과 페어링 코드를 확인하세요. 이전 펌웨어는 USB 등록을 사용하세요."));
+    }
+    this.wifiBluetooth = {device, service, characteristic};
+    device.addEventListener("gattserverdisconnected", () => {
+      this.wifiBluetooth = null;
+      this.paintWifi();
+    }, {once:true});
+    return this.wifiBluetooth;
+  }
+  async sendWifiByBluetooth(body) {
+    const {device, characteristic} = await this.openWifiBluetooth();
+    try {
+      const {packet} = await this.requestWifiSettings("wifi-bluetooth", body);
+      this.wifiResult = boardText("블루투스로 Wi-Fi 설정을 전송하고 있어요.");
+      this.paintWifi();
+      const bytes = Uint8Array.from(atob(packet), char => char.charCodeAt(0));
+      try {
+        for (let offset = 0; offset < bytes.length; offset += 20)
+          await characteristic.writeValueWithResponse(bytes.subarray(offset, offset + 20));
+        const until = Date.now() + 1800;
+        do {
+          const status = (await characteristic.readValue()).getUint8(0);
+          if (status === 2) return;
+          if (status === 3) throw new Error(boardText("보드가 Wi-Fi 설정을 저장하지 못했어요."));
+          await new Promise(resolve => setTimeout(resolve, 125));
+        } while (Date.now() < until);
+      } finally {
+        bytes.fill(0);
+      }
+      throw new Error(boardText("보드에서 저장을 확인하지 못했어요. ‘WI-FI SETUP’을 다시 열고 시도하세요."));
+    } finally {
+      if (device.gatt.connected) device.gatt.disconnect();
+    }
+  }
+  paintPreview() {
+    const {cards, selected, screen, method, view, viewVersion, overview} = this.data;
+    const design = this.previewMode === "design";
+    const angle = this.activeEditor === "rotation" ? Number(this.rotationField.value)
+      : design ? 0 : this.data.screen?.rotation ?? 0;
+    this.screen.style.rotate = `${angle}deg`;
+    const dark = !design && screen?.screenOn === false;
+    const disconnected = !design && !method;
+    const page = design ? this.previewPage : view || "agent";
+    const index = design ? this.activeIndex() : Math.max(0, cards.findIndex(card => card.badge === selected));
+    const card = cards[index];
+    const showPage = !dark && !disconnected;
+    const editing = design && page === "agent" && this.activeEditor === "layout";
+    const detail = showPage && page === "agent";
+    this.screen.setAttribute("aria-label", design ? boardText("보드 디자인 미리보기") : boardText("보드가 보낸 화면 상태"));
+    this.screen.classList.toggle("design", design);
+    this.screen.classList.toggle("editing", editing);
+    this.screen.classList.toggle("panel-dark", !showPage);
+    $(".preview-pages", this.root).hidden = !design;
+    $(".preview-states", this.root).hidden = !design || !["home", "agent"].includes(page);
+    $(".stepper", this.root).hidden = !design || page !== "agent";
+    $(".previous", this.root).disabled = $(".next", this.root).disabled = cards.length < 2;
+    for (const [field, selector] of Object.entries(PREVIEW_CONTROLS)) {
+      for (const button of this.root.querySelectorAll(selector)) {
+        button.setAttribute("aria-pressed", String(button.dataset[field] === this[field]));
+      }
+    }
+    $(".preview-kind", this.root).textContent = design ? boardText("미리보기 조작은 보드에 적용되지 않아요.")
+      : disconnected ? boardText("미연결 · 디자인 미리보기에서 확인 가능")
+      : `${methodLabel(method)} · ${dark ? boardText("화면 꺼짐") : boardText("보드 보고 상태")}`;
+    for (const part of this.screen.querySelectorAll(".screen-part, .screen-dots")) {
+      part.hidden = !detail;
+      if (part.matches("button")) part.tabIndex = editing ? 0 : -1;
+    }
+    const showHome = showPage && page === "home";
+    const showAlerts = showPage && page === "alerts";
+    const home = $(".screen-home", this.root);
+    const alerts = $(".screen-alerts", this.root);
+    home.hidden = !showHome;
+    alerts.hidden = !showAlerts;
+    const message = $(".screen-message", this.root);
+    message.hidden = detail || showHome || showAlerts;
+    if (!detail) $(".screen-part.screen-face canvas", this.root).motion = null;
+    if (!showHome) $(".summary-face canvas", this.root).motion = null;
+    if (detail) {
+      this.paintAgent(card, index, design, Boolean(viewVersion));
+    } else if (showHome) {
+      this.paintHome(home, design ? DESIGN_OVERVIEWS[this.previewState] : overview, design);
+    } else if (showAlerts) {
+      this.paintBoardAlerts(design ? DESIGN_ALERTS : overview?.alerts, design || overview?.attention > 0);
+    } else {
+      this.screen.dataset.state = "offline";
+      const panel = page === "pair" ? PREVIEW_PANELS.pairing : PREVIEW_PANELS[page];
+      const [title, subtitle] = disconnected ? ["Offline", "Connect a board to see its screen."]
+        : dark ? ["Screen off", "The board display is asleep."]
+        : panel || ["Waiting", ""];
+      $(".summary-state", message).textContent = title;
+      $("span", message).textContent = page === "connection" && showPage ? methodLabel(method) || "Waiting" : subtitle;
+    }
+  }
+  paintAgent(card, index, design, modern) {
+    const name = $(".screen-name", this.root);
+    const title = $(".screen-title", this.root);
+    const face = $(".screen-part.screen-face", this.root);
+    const status = $(".screen-state", this.root);
+    const state = design && this.previewState ? this.previewState : card.state;
+    name.textContent = (design || modern) && card.source ? `${card.name} / ${card.source}` : card.name;
+    title.textContent = this.data.example || card.badge === 0 ? boardText(card.title) : card.title;
+    const actor = card.name.toLowerCase();
+    BoardPortraits.attach(face.firstElementChild, actor, STATES[state] || "ready", this.data.art?.[actor]);
+    face.setAttribute("aria-label", card.name);
+    status.textContent = STATE_LABELS[state] || state;
+    face.dataset.state = this.screen.dataset.state = STATES[state] || "offline";
+    $(".screen-dots", this.root).replaceChildren(...this.data.cards.map((_, i) => {
+      const dot = document.createElement("i");
+      if (i === index) dot.className = "current";
+      return dot;
+    }));
+    const layout = design ? this.draft : this.liveLayout;
+    for (const [key, element] of Object.entries({name,title,face,status})) {
+      const [x,y,size] = layout[key];
+      element.style.left = `${x/4.8}%`;
+      element.style.top = `${y/4.8}%`;
+      element.classList.toggle("active", key === this.part);
+      if (key === "face") element.style.width = `${18*size/4.8}%`;
+      else if (key === "title") {
+        element.style.fontSize = `${0.067*size}cqw`;
+        const textWidth = Math.min(98, 0.867 * size);
+        const chord = Math.sqrt(Math.max(0, 222 ** 2 - (Math.abs(y - 240) + 12) ** 2)) / 2.4;
+        element.style.width = `${this.id === "round" ? Math.min(textWidth, Math.max(10, chord)) : textWidth}%`;
+      } else element.style.fontSize = `${1.43*size}cqw`;
+    }
+  }
+  paintHome(home, counts, design) {
+    const {attention = 0, working = 0, ready = 0} = counts || {};
+    const highlight = attention ? "attention" : design && this.previewState === "COMPLETE" ? "complete"
+      : working ? "working" : "ready";
+    this.screen.dataset.state = highlight;
+    $(".summary-state", home).textContent = attention ? `${STATE_LABELS["NEEDS YOU"]} ${attention}` : working ? `${STATE_LABELS.WORKING} ${working}`
+      : highlight === "complete" ? STATE_LABELS.COMPLETE : "All ready";
+    const sprite = $(".summary-face", home);
+    const target = attention ? this.data.cards.find(item => item.state === "NEEDS YOU")
+      : working ? this.data.cards.find(item => item.state === "WORKING") : null;
+    const example = attention ? {name:"ANNE", source:"OpenClaw", title:boardText("보고서 발송")}
+      : working ? {name:"RODI", source:"Codex", title:boardText("영상 이미지 정리")}
+      : {name:"JARVIS", source:"Codex", title:boardText("문서 정리")};
+    const featured = design ? example : target;
+    const character = featured?.name || "DOTS";
+    const actor = character.toLowerCase();
+    BoardPortraits.attach($("canvas", sprite), actor, highlight, this.data.art?.[actor]);
+    sprite.dataset.state = highlight;
+    $(".summary-name", home).textContent = featured ? [featured.name, featured.source].filter(Boolean).join(" / ") : "";
+    $(".summary-task", home).textContent = featured?.title || "";
+    $(".summary-working", home).textContent = `${STATE_LABELS.WORKING} ${working}`;
+    $(".summary-ready", home).textContent = `${STATE_LABELS.READY} ${ready}`;
+  }
+  paintBoardAlerts(events, hasAttention) {
+    this.screen.dataset.state = hasAttention ? "attention" : "offline";
+    const list = $(".screen-events", this.root);
+    list.replaceChildren(...(events || []).slice(0, 2).map(event => {
+      const item = document.createElement("div");
+      item.className = "screen-event";
+      item.dataset.kind = event.kind;
+      const label = document.createElement("strong");
+      label.textContent = BOARD_ALERT_LABELS[event.kind];
+      const time = document.createElement("span");
+      time.className = "event-age";
+      time.textContent = event.age || timeAgo(event.time);
+      const title = document.createElement("span");
+      title.className = "event-title";
+      title.textContent = event.title;
+      item.append(label, time, title);
+      return item;
+    }));
+    if (!list.children.length) list.textContent = "No alerts";
+  }
+  buttonsDirty() {
+    return BUTTONS.some(slot => this.draftButtons[slot] !== this.savedButtons[slot]);
+  }
+  touchDirty() {
+    return Object.keys(DEFAULT_TOUCH).some(slot => this.draftTouch[slot] !== this.savedTouch[slot]);
+  }
+  paintTouch() {
+    const dirty = this.touchDirty();
+    const {method, touchVersion, touchApplied, touchSaved} = this.data;
+    this.settingToggles.touch.dataset.dirty = String(dirty);
+    Object.keys(TOUCH_LABELS).forEach((slot, index) => {
+      const select = this.touchFields[index];
+      if (select.value !== this.draftTouch[slot]) select.value = this.draftTouch[slot];
+    });
+    $(".touch-state", this.root).textContent = dirty ? boardText("제스처를 편집 중이에요.")
+      : method && !touchVersion ? boardText("연결된 보드에 제스처를 지원하는 펌웨어가 필요해요.")
+      : method && touchVersion < 4 ? boardText("전체 현황·최근 알림에 쓰는 새 제스처에는 펌웨어 업데이트가 필요해요.")
+      : touchApplied ? boardText("보드 제스처 적용 확인")
+      : touchSaved ? boardText("저장됨 · 보드 적용 대기")
+      : method ? boardText("제스처 적용 대기") : boardText("보드가 연결되면 저장한 제스처가 전송돼요.");
+    $(".touch-send", this.root).disabled = !latest || !dirty || !!this.sendingTouch;
+    $(".touch-undo", this.root).disabled = !dirty || !!this.sendingTouch;
+  }
+  async sendTouch() {
+    this.sendingTouch = true;
+    this.paintTouch();
+    try {
+      this.savedTouch = {...await this.requestPower("touch", this.draftTouch)};
+      this.data.touchSaved = true;
+      this.data.touchApplied = false;
+      notice(boardPhrase`${this.config.name} 터치 제스처를 저장했어요.`);
+      await refresh();
+    } catch (error) { notice(boardText(error.message)); }
+    finally { this.sendingTouch = false; this.paintTouch(); }
+  }
+  paintButtons() {
+    const dirty = this.buttonsDirty();
+    for (const [slot, select] of Object.entries(this.keyFields)) {
+      const value = this.draftButtons[slot];
+      if (select.value !== value) select.value = value;
+    }
+    const {buttonsApplied, buttonsSaved, method, buttonsVersion = 0} = this.data;
+    this.settingToggles.buttons.dataset.dirty = String(dirty);
+    this.keyStatus.dataset.state = dirty || (buttonsSaved && !buttonsApplied) ? "pending" : buttonsApplied ? "applied" : "";
+    this.keyStatus.textContent = dirty ? boardText("변경 내용을 전송할 수 있어요.")
+      : method && buttonsVersion < 3 && Object.values(this.savedButtons).includes("rotate")
+      ? boardText("버튼으로 회전하려면 펌웨어 업데이트가 필요해요.")
+      : method && buttonsVersion < 2 && Object.values(this.savedButtons).some(value => ["home", "alerts"].includes(value))
+      ? boardText("전체 현황·최근 알림을 버튼에서 열려면 펌웨어 업데이트가 필요해요.")
+      : buttonsApplied ? boardText("버튼 설정 적용 확인")
+      : buttonsSaved ? method ? boardText("보드의 버튼 설정 응답 대기") : boardText("저장됨 · 보드 연결 대기")
+      : boardText("기본 버튼 배정");
+    this.keyUndo.disabled = !dirty;
+    this.keySend.disabled = !dirty || this.sendingButtons || !latest;
+  }
+  async sendButtons() {
+    this.sendingButtons = true;
+    this.paintButtons();
+    try {
+      const response = await fetch(`/api/buttons/${this.id}`, {
+        method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(this.draftButtons)
+      });
+      const json = await response.json();
+      if (!response.ok) throw new Error(json.error || boardText("버튼 설정 전송 실패"));
+      this.savedButtons = {...json.buttons};
+      this.data.buttonsSaved = true;
+      this.data.buttonsApplied = false;
+      notice(boardPhrase`${this.config.name} 버튼 설정을 저장했어요.`);
+      await refresh();
+    } catch (error) { notice(boardText(error.message) || boardText("버튼 설정을 전송할 수 없습니다.")); }
+    finally { this.sendingButtons = false; this.paintButtons(); }
+  }
+  powerDirty() {
+    return Object.keys(DEFAULT_POWER).some(key => this.draftPower[key] !== this.savedPower[key]);
+  }
+  paintPower() {
+    const dirty = this.powerDirty();
+    const settings = this.draftPower;
+    const {screen = {}, supportsDisplay, displayVersion = 0, powerApplied, powerSaved, screenOverride = {}} = this.data;
+    const scheduled = settings.mode === "schedule";
+    const valid = !scheduled || (settings.on !== null && settings.off !== null && settings.on !== settings.off);
+    this.settingToggles.power.dataset.dirty = String(dirty);
+    for (const [key, input] of Object.entries(this.powerFields)) {
+      const value = key === "on" || key === "off" ? asTime(settings[key]) : String(settings[key]);
+      if (input.value !== value) input.value = value;
+    }
+    $(".daily-hours", this.root).hidden = !scheduled;
+    this.powerFields.idle.disabled = supportsDisplay && displayVersion < 2;
+    $(".idle-hint", this.root).textContent = this.powerFields.idle.disabled
+      ? boardText("자동 절전을 지원하는 펌웨어가 필요합니다.")
+      : boardText("화면만 잠들어요. 보드를 터치하거나 버튼을 누르면 다시 켜집니다.");
+    $(".power-timezone", this.root).textContent = boardPhrase`Mac 시간대 · ${latest?.timezone || boardText("확인 중")}`;
+    $(".brightness-value", this.root).textContent = settings.brightness + "%";
+    $(".power-status", this.root).textContent = !valid ? boardText("켜는 시간과 끄는 시간을 다르게 설정하세요.")
+      : dirty ? boardText("화면 설정을 전송할 수 있어요.")
+      : powerApplied ? (scheduled && !screen.clockReady ? boardText("예약 저장됨 · 보드 시간 동기화 대기") : boardText("화면 설정 적용 확인"))
+      : powerSaved ? boardText("저장됨 · 보드 적용 대기") : boardText("기본 화면 설정");
+    $(".power-save", this.root).disabled = !latest || !dirty || !valid || !!this.powerBusy;
+    $(".power-undo", this.root).disabled = !dirty || !!this.powerBusy;
+    const label = typeof screen.screenOn === "boolean"
+      ? boardPhrase`${screen.screenOn ? boardText("화면 켜짐") : boardText("화면 꺼짐")} · 밝기 ${screen.brightness}%`
+      : boardText("화면 상태 대기");
+    $(".screen-report", this.root).textContent = label + (scheduled && screenOverride.expires ? boardText(" · 임시") : "");
+    const quick = $(".power-toggle", this.root);
+    quick.textContent = typeof screen.screenOn === "boolean" ? (screen.screenOn ? boardText("화면 끄기") : boardText("화면 켜기"))
+      : boardText("화면 켜기·끄기");
+    quick.disabled = !latest || !supportsDisplay || typeof screen.screenOn !== "boolean" || !!this.powerBusy;
+    $(".ble-start", this.root).disabled = !latest || !supportsDisplay || this.pairBusy;
+    $(".ble-connect", this.root).disabled = !navigator.bluetooth || (this.id === "round" && !supportsDisplay) || this.bleBusy;
+    $(".ble-help", this.root).textContent = this.bleMessage || (screen.pairing === 2
+      ? boardText("보드가 블루투스로 페어링됐어요.")
+      : screen.pairing === 1 ? boardText("기기를 선택한 뒤 보드에 뜬 6자리 코드를 입력하세요.")
+      : this.id === "round" && !supportsDisplay ? boardText("원형 보드 모델에 맞는 펌웨어가 필요합니다.")
+      : boardText("페어링 모드를 켠 뒤 가까이 있는 보드의 화면 상태를 확인할 수 있어요."));
+  }
+  async requestPower(kind, payload) {
+    const response = await fetch(`/api/${kind}/${this.id}`, {
+      method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload)
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || boardText("보드에 전송할 수 없습니다."));
+    return data[kind];
+  }
+  async savePower() {
+    this.powerBusy = true;
+    this.paintPower();
+    try {
+      this.savedPower = {...await this.requestPower("power", this.draftPower)};
+      this.data.powerSaved = true;
+      this.data.powerApplied = false;
+      notice(boardPhrase`${this.config.name}의 화면 설정을 저장했어요.`);
+      await refresh();
+    } catch (error) { notice(boardText(error.message)); }
+    finally { this.powerBusy = false; this.paintPower(); }
+  }
+  async togglePower() {
+    this.powerBusy = true;
+    this.paintPower();
+    try {
+      const power = await this.requestPower("screen", {on:!this.data.screen.screenOn});
+      if (!this.powerDirty()) this.draftPower = {...power};
+      this.savedPower = {...power};
+      notice(boardText("화면 제어를 보냈어요."));
+      await refresh();
+    } catch (error) { notice(boardText(error.message)); }
+    finally { this.powerBusy = false; this.paintPower(); }
+  }
+  async startPairing() {
+    this.bleMessage = "";
+    this.pairBusy = true;
+    this.paintPower();
+    try {
+      await this.requestPower("pairing", {});
+      notice(boardText("페어링 모드를 보드에 요청했어요."));
+      await refresh();
+    } catch (error) { notice(boardText(error.message)); }
+    finally { this.pairBusy = false; this.paintPower(); }
+  }
+  async connectBluetooth() {
+    this.bleBusy = true;
+    this.bleMessage = boardText("블루투스 기기를 선택하고 보드의 코드를 입력하세요.");
+    this.paintPower();
+    let step = "device";
+    try {
+      const device = await navigator.bluetooth.requestDevice({filters:[{services:[BLE_SERVICE]}]});
+      step = "connection";
+      const server = await device.gatt.connect();
+      step = "service";
+      const service = await server.getPrimaryService(BLE_SERVICE);
+      step = "characteristic";
+      const characteristic = await service.getCharacteristic(BLE_INFO);
+      step = "read";
+      let data;
+      const until = Date.now() + 90000;
+      for (;;) {
+        try {
+          data = await characteristic.readValue();
+          break;
+        } catch (error) {
+          if (!server.connected || this.data.screen?.pairing === 0 || Date.now() >= until) throw error;
+          await new Promise(resolve => setTimeout(resolve, 950));
+        }
+      }
+      if (data.byteLength < 4 || data.getUint8(0) !== 1) throw new Error(boardText("보드의 응답 형식이 올바르지 않아요."));
+      this.bleMessage = boardPhrase`연결 확인 · 화면 ${data.getUint8(1) ? boardText("켜짐") : boardText("꺼짐")} · 밝기 ${data.getUint8(2)}%`;
+      device.addEventListener("gattserverdisconnected", () => {
+        this.bleMessage = boardText("블루투스 연결 끊김");
+        this.paintPower();
+      }, {once:true});
+    } catch (error) {
+      this.bleMessage = error.name === "NotFoundError" ? boardText("기기 선택을 취소했어요.")
+        : boardText("블루투스 연결을 완료하지 못했어요. 보드에 표시된 코드를 확인하세요.");
+      console.warn("Bluetooth pairing:", step, error.message);
+    } finally { this.bleBusy = false; this.paintPower(); }
+  }
+  async send() {
+    this.sending = true;
+    this.paint();
+    const requested = clone(this.draft);
+    try {
+      const response = await fetch(`/api/layout/${this.id}`, {
+        method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(requested)
+      });
+      const json = await response.json();
+      if (!response.ok) throw new Error(json.error || boardText("전송 실패"));
+      this.saved = clone(json.layout);
+      this.data.saved = true;
+      this.data.applied = false;
+      notice(boardPhrase`${this.config.name}의 레이아웃을 저장했어요. 보드의 적용 응답을 기다립니다.`);
+      await refresh();
+    } catch (error) { notice(boardText(error.message) || boardText("레이아웃을 전송할 수 없습니다.")); }
+    finally { this.sending = false; this.paint(); }
+  }
+}
+const views = Object.entries(VARIANTS).map(([id, variant]) => new BoardView(id,variant));
+let selectedBoard = "square";
+try { if (localStorage.getItem("agent-board-profile") === "round") selectedBoard = "round"; } catch {}
+
+function showSelectedBoard() {
+  const picker = $("#board-picker");
+  for (const button of picker.querySelectorAll("button")) {
+    button.setAttribute("aria-pressed", String(button.dataset.board === selectedBoard));
+  }
+  for (const view of views) view.root.hidden = view.id !== selectedBoard;
+  if (latest) {
+    const data = latest.boards[selectedBoard];
+    $("#overview").textContent = [statusOf(data)[0], methodLabel(data.method)].filter(Boolean).join(" · ");
+  }
+}
+
+$("#board-picker").addEventListener("click", event => {
+  const button = event.target.closest("button[data-board]");
+  if (!button) return;
+  selectedBoard = button.dataset.board;
+  try { localStorage.setItem("agent-board-profile", selectedBoard); } catch {}
+  showSelectedBoard();
+});
+showSelectedBoard();
+
+async function refresh() {
+  if (updating) return;
+  updating = true;
+  const host = $("#host");
+  try {
+    const response = await fetch("/api/status", {cache:"no-store"});
+    if (!response.ok) throw new Error(boardText("Mac 응답 없음"));
+    latest = await response.json();
+    document.dispatchEvent(new CustomEvent("agent-board-status", {detail:latest.hub}));
+    host.textContent = latest.demo ? boardText("로컬 예시") : boardText("Mac 연결됨");
+    host.className = "pill live";
+    for (const view of views) view.update(latest.boards[view.id]);
+    showSelectedBoard();
+    $("#access").textContent = latest.adminOrigin ? boardPhrase`외부 콘솔 · ${latest.adminOrigin}`
+      : boardText("외부 콘솔 · Tailscale Serve 설정 대기");
+    $("#checked").textContent = boardPhrase`갱신 ${seenAt(latest.now)}`;
+  } catch {
+    latest = null;
+    host.textContent = boardText("Mac 응답 없음");
+    host.className = "pill offline";
+    $("#overview").textContent = boardText("보드 상태를 불러오지 못했어요.");
+    for (const view of views) {
+      view.data.method = null; view.data.example = true;
+      view.data.applied = false; view.data.buttonsApplied = false;
+      view.data.supportsTouch = false; view.data.touchApplied = false;
+      view.data.supportsDisplay = false; view.data.screen = {}; view.data.powerApplied = false; view.paint();
+    }
+  } finally { updating = false; }
+}
+$("#refresh").addEventListener("click", refresh);
+$("#copy-summary").addEventListener("click", async () => {
+  const view = views.find(view => view.id === selectedBoard);
+  const data = view.data;
+  const report = [view.config.name,statusOf(data)[0],methodLabel(data.method) || boardText("미연결"),boardPhrase`응답 ${seenAt(data.lastSeen)}`,
+    data.applied ? boardText("레이아웃 적용 확인") : boardText("레이아웃 적용 미확인")].join(" · ");
+  try { await navigator.clipboard.writeText(report); notice(boardText("보드 상태 요약을 복사했어요.")); }
+  catch { notice(boardText("이 브라우저에서 클립보드에 접근할 수 없습니다.")); }
+});
+refresh();
+setInterval(refresh, 3200);
