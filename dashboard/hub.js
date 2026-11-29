@@ -39,7 +39,12 @@
 
   function summaryCard(kind, label, value) {
     const card = element("div", "agent-stat " + kind);
-    card.append(element("span", "", label), element("strong", "", String(value || 0)));
+    const caption = element("span", "stat-caption");
+    const iconName = {attention:"attention", working:"activity", complete:"check"}[kind];
+    const icon = element("span", "ui-icon icon-" + iconName);
+    icon.setAttribute("aria-hidden","true");
+    caption.append(icon, element("span", "", label));
+    card.append(caption, element("strong", "", String(value || 0)));
     return card;
   }
 
@@ -301,14 +306,15 @@
   });
   if (canNotify && Notification.permission !== "denied") {
     const button = get("notify-browser");
+    const label = button.querySelector(".notify-label");
     button.hidden = false;
     button.disabled = Notification.permission === "granted";
-    if (button.disabled) button.textContent = boardText("브라우저 알림 켜짐");
+    if (button.disabled) label.textContent = boardText("브라우저 알림 켜짐");
     button.addEventListener("click", async () => {
       try {
         const permission = await Notification.requestPermission();
         button.disabled = permission !== "default";
-        button.textContent = permission === "granted" ? boardText("브라우저 알림 켜짐") : boardText("브라우저 알림 켜기");
+        label.textContent = permission === "granted" ? boardText("브라우저 알림 켜짐") : boardText("브라우저 알림 켜기");
         notice(permission === "granted" ? boardText("페이지가 열린 동안 브라우저 알림을 받을 수 있어요.") : boardText("브라우저 알림 권한이 필요해요."));
       } catch { notice(boardText("이 브라우저에서 알림 권한을 열 수 없습니다.")); }
     });

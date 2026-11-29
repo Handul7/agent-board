@@ -18,6 +18,7 @@ import time
 import agent_hub
 import bridge
 import button_mapping
+import connection_log
 import custom_art
 import display_power
 import screen_layout
@@ -53,6 +54,7 @@ class State:
         state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.lock = threading.RLock()
         self.heartbeats = {}
+        self.previous_wifi = {} if demo else connection_log.last_responses(state_dir / "connection.log")
         self.cards_cache = {}
         self.packet_cache = {}
         self.portraits = {}
@@ -156,6 +158,10 @@ class State:
                 recent = bool(seen and time.time() - seen["time"] < BOARD_ONLINE_SECONDS)
                 usb_recent = bool(usb and time.time() - usb["time"] < 8)
                 active = seen if recent or not usb_recent else usb
+                wifi_time = seen.get("time", self.previous_wifi.get(board, 0))
+                usb_time = usb.get("time", 0)
+                last_seen = max(wifi_time, usb_time)
+                last_method = ("wifi" if wifi_time >= usb_time else "usb") if last_seen else None
                 cards = active.get("cards")
                 overview = active.get("overview")
                 if cards is None or overview is None:
@@ -178,8 +184,8 @@ class State:
                 boards[board] = {
                     "method": "wifi" if recent else "usb" if usb_recent else None,
                     "usbConnected": usb_recent,
-                    "lastMethod": "wifi" if seen else "usb" if usb else None,
-                    "lastSeen": active.get("time"), "selected": active.get("selected"),
+                    "lastMethod": last_method, "lastSeen": last_seen or None,
+                    "selected": active.get("selected"),
                     "rssi": seen.get("rssi") if recent else None,
                     "applied": bool((wifi_applied and seen.get("layout") == layout) or
                                     (usb_active and usb.get("layout") == layout)),
@@ -466,6 +472,8 @@ class Device(Handler):
         supports_priority = self.headers.get("X-Board-Priority") == "1"
         touch_version = {"1": 1, "2": 2, "3": 3, "4": 4}.get(self.headers.get("X-Board-Touch"), 0)
         view_version = int(self.headers.get("X-Board-Views") == "1")
+        if view_version and self.headers.get("X-Board-View-Hints") == "1":
+            view_version = 2
         reported_view = self.headers.get("X-Board-View", "agent")
         view = reported_view if view_version and reported_view in bridge.BOARD_VIEWS else "agent"
         screen = display_power.device_report(self.headers.get("X-Board-Display", ""))
@@ -492,6 +500,7 @@ class Device(Handler):
                     "power": display_power.load(state.state_dir, board) if supports_display else None,
                     "art": custom_art.load(state.state_dir, board) if display_version >= 4 else None,
                     "screen": screen,
+                    "link": connection_log.decode_link(self.headers.get("X-Board-Link")),
                     "view": view,
                     "viewVersion": view_version,
                 }
@@ -522,6 +531,8 @@ def main():
             thread.start()
         if not options.demo:
             integration.start()
+            diagnostics = connection_log.ConnectionLog(state.state_dir / "connection.log", BOARD_ONLINE_SECONDS)
+            threading.Thread(target=diagnostics.run, args=(state, stop), daemon=True).start()
         print(f"Dashboard: http://127.0.0.1:{admin.server_port}", flush=True)
         try:
             admin.serve_forever()

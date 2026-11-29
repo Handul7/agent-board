@@ -9,6 +9,7 @@
 #include <esp_heap_caps.h>
 #include <esp_random.h>
 #include <esp_sntp.h>
+#include <esp_system.h>
 #include <esp_wifi.h>
 #include <mbedtls/base64.h>
 #include <time.h>
@@ -39,6 +40,13 @@ std::atomic<bool> associated{false};
 std::atomic<bool> networkTime{false};
 std::atomic<uint16_t> disconnectReason{0};
 std::atomic<int> httpStatus{0};
+std::atomic<uint16_t> lastWifiReason{0};
+std::atomic<uint32_t> wifiDisconnects{0};
+uint32_t bootId = 0;
+unsigned resetReason = 0;
+uint32_t requestFailures = 0;
+int lastRequestError = 0;
+int lastTlsError = 0;
 uint32_t screenReport = 55U << 1;
 uint64_t screenRotationRevision = 0;
 std::atomic<BoardView> currentView{BoardView::Home};
@@ -135,7 +143,14 @@ void poll(const char *previous, uint32_t selected) {
   request.addHeader("X-Board-Buttons", "3");
   request.addHeader("X-Board-Touch", "4");
   request.addHeader("X-Board-Priority", "1");
+  char linkHeader[80];
+  snprintf(linkHeader, sizeof(linkHeader), "%08lx,%u,%lu,%u,%lu,%d,%d",
+           static_cast<unsigned long>(bootId), resetReason,
+           static_cast<unsigned long>(wifiDisconnects.load()), unsigned(lastWifiReason.load()),
+           static_cast<unsigned long>(requestFailures), lastRequestError, lastTlsError);
+  request.addHeader("X-Board-Link", linkHeader);
   request.addHeader("X-Board-Views", "1");
+  request.addHeader("X-Board-View-Hints", "1");
   request.addHeader("X-Board-View", viewName(currentView.load()));
   request.addHeader("X-Board-Display-Version", "4");
   portENTER_CRITICAL(&lock);
@@ -153,6 +168,12 @@ void poll(const char *previous, uint32_t selected) {
   if (*previous) request.addHeader("If-None-Match", previous);
   const int status = request.GET();
   httpStatus.store(status);
+  if (status != 200 && status != 304) {
+    ++requestFailures;
+    lastRequestError = status;
+    char description[80];
+    lastTlsError = status < 0 ? tls.lastError(description, sizeof(description)) : 0;
+  }
   const String revision = request.header("ETag");
   if (revision.length() != 34 || revision[0] != '"' || revision[33] != '"' ||
       !isHex(revision.c_str() + 1, 32)) return;
@@ -179,8 +200,13 @@ void worker(void *) {
       disconnectReason.store(0);
       associated.store(true);
     } else if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
-      disconnectReason.store(info.wifi_sta_disconnected.reason);
+      const auto reason = info.wifi_sta_disconnected.reason;
+      disconnectReason.store(reason);
       associated.store(false);
+      if (!provisioning.load()) {
+        lastWifiReason.store(reason);
+        wifiDisconnects.fetch_add(1);
+      }
     }
   });
   sntp_set_time_sync_notification_cb([](timeval *) { networkTime.store(true); });
@@ -254,6 +280,8 @@ bool begin() {
   settings.url[sizeof(settings.url) - 1] = '\0';
   settings.token[sizeof(settings.token) - 1] = '\0';
   if (!valid(settings)) return false;
+  bootId = esp_random();
+  resetReason = static_cast<unsigned>(esp_reset_reason());
   incoming = xQueueCreate(1, sizeof(Packet));
   if (!incoming) return false;
   if (xTaskCreate(worker, "screen-https", 10000, nullptr, 1, nullptr) == pdPASS) return true;

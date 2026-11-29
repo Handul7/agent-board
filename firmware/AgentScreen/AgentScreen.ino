@@ -646,6 +646,19 @@ void drawAlerts() {
   drawnAlertMinute = time(nullptr) / 60;
   drawStatusFrame(teamCounts().attention ? kStatuses[2].color : kMuted);
   printAt("Recent alerts", kCenter, panelY(83), 4, kWhite);
+  if (touchReady) {
+    // Only advertise a shortcut that is actually assigned on this board.
+    const char *homeHints[] = {nullptr, "Double tap: home", "Hold: home", "Swipe up: home",
+                               "Swipe down: home", "Swipe left: home", "Swipe right: home",
+                               "Tap left: home", "Tap right: home"};
+    static_assert(sizeof(homeHints) / sizeof(homeHints[0]) == TouchMapping::kSize);
+    for (uint8_t i = 1; i < TouchMapping::kSize; ++i) {
+      if (touchMapping.action(static_cast<Gesture>(i)) == Action::Home) {
+        printAt(homeHints[i], kCenter, panelY(403), 2, kMuted);
+        break;
+      }
+    }
+  }
   const auto fallback = cardForStatus(2);
   if (!notices[0].kind && !notices[1].kind && !fallback.badge) {
     printAt("No alerts", kCenter, panelY(240), 4, kMuted);
@@ -933,6 +946,7 @@ bool applyTouchMapping(const char *frame) {
   if (!storage.begin("codex-screen", false) || storage.putString("touch-map", frame) != strlen(frame))
     return false;
   touchMapping = next;
+  if (page == BoardView::Alerts) drawStatus();
   return true;
 }
 
@@ -1069,7 +1083,9 @@ void drawWifiPanel() {
     printCentered("http://192.168.4.1", 329, 3, kStatuses[0].color);
     printCentered("TAP TO CLOSE", 407, 2, kMuted);
   } else {
-    printCentered("PAIR OVER USB FIRST", 220, 3, kMuted);
+    printCentered("SET UP WI-FI ON MAC", 183, 3, kWhite);
+    printCentered("Open dashboard > Wi-Fi", 254, 2, kMuted);
+    printCentered("TAP TO RETURN", 403, 2, kMuted);
   }
 }
 
@@ -1079,21 +1095,35 @@ void closePanel() {
   drawStatus();
 }
 
+const char *connectionStage() {
+  if (liveMode) return "LINK ACTIVE";
+  if (!wifiConfigured) return "SET UP WI-FI ON MAC";
+  const auto link = remote::linkStatus();
+  if (!link.associated) return "JOINING WI-FI";
+  if (!link.hasAddress) return "WAITING FOR IP";
+  if (time(nullptr) <= 1700000000) return "SYNCING CLOCK";
+  return "WAITING FOR HOST";
+}
+
+const char *lastConnectionStage = "";
+bool lastConnectionWireless = false;
+
 void drawConnectionPanel() {
   if (!displayReady || !screenLit) return;
   display.fillScreen(kBackground);
   printCentered("CONNECTION", 54, 4, kWhite);
   const char *method = wifiLive ? "WI-FI" : liveMode ? "USB" : "OFFLINE";
   printCentered(method, 190, 6, liveMode ? kStatuses[0].color : kMuted);
-  printCentered(liveMode ? "LINK ACTIVE" : wifiConfigured ? "WAITING FOR HOST" : "NO ACTIVE LINK",
-                284, 2, kMuted);
+  lastConnectionStage = connectionStage();
+  lastConnectionWireless = wifiLive;
+  printCentered(lastConnectionStage, 284, 2, kMuted);
   printCentered("TAP TO RETURN", 406, 2, kWhite);
 }
 
 void drawPairingPanel(uint32_t pin) {
   display.fillScreen(kBackground);
   printCentered(nearby::wifiSetupActive() ? "WI-FI SETUP" : "BLUETOOTH", 58, 4, kWhite);
-  printCentered("ENTER THIS CODE", 155, 2, kMuted);
+  printCentered("BLUETOOTH PAIRING CODE", 155, 2, kMuted);
   char code[7];
   snprintf(code, sizeof(code), "%06lu", static_cast<unsigned long>(pin));
   printCentered(code, 210, 7, kStatuses[0].color);
@@ -1468,7 +1498,7 @@ void loop() {
     } else if (input == 'V') {
       nearby::printScan(Serial);
     } else if (input == ':') {
-      Serial.println("VIEWS V1");
+      Serial.println("VIEWS V2");
       awaitingViewQuery = true;
     } else if (input == ']') {
       Serial.println("DISPLAY V4");
@@ -1512,6 +1542,9 @@ void loop() {
   readTouch(now);
   if ((wifiPanel && !remote::servicePortal()) || (wifiHelp && now - wifiHelpAt >= 5000) ||
       (connectionPanel && now - connectionPanelAt >= 10000)) closePanel();
+  if (screenLit && connectionPanel && visibleView() == BoardView::Connection &&
+      (lastConnectionWireless != wifiLive || strcmp(lastConnectionStage, connectionStage()) != 0))
+    drawConnectionPanel();
   remote::reportView(visibleView());
   redrawContent(now);
 
