@@ -2,16 +2,23 @@
   "name": "Agent Board",
   "short_name": "Agent Board",
   "description": "Live AI agent activity, alerts, and ESP32 AMOLED board controls.",
-  "start_url": "/#agents",
+  "start_url": "/#boards",
   "scope": "/",
   "display": "standalone",
   "background_color": "#0e121b",
   "theme_color": "#0e121b",
   "icons": [
     {
-      "src": "/rodi.png",
-      "sizes": "any",
-      "type": "image/png"
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
     }
   ]
 }

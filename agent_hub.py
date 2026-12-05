@@ -67,8 +67,10 @@ def init_alerts(db):
 
 
 def add_alert(db, event_id, source, session, kind, title, at):
-    db.execute("INSERT OR IGNORE INTO hub_alerts (id,source,session,kind,title,time) VALUES (?,?,?,?,?,?)",
-               (event_id, source, session, kind, title, at))
+    inserted = db.execute("INSERT OR IGNORE INTO hub_alerts (id,source,session,kind,title,time) VALUES (?,?,?,?,?,?)",
+                          (event_id, source, session, kind, title, at))
+    if inserted.rowcount:
+        prune_alerts(db)
 
 
 def prune_alerts(db, now=None):

@@ -38,6 +38,8 @@ ASSETS = {
     "/hub.js": ("hub.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json; charset=utf-8"),
+    **{f"/{name}.png": (f"{name}.png", "image/png")
+       for name in ("icon-192", "icon-512", "apple-touch-icon")},
     **{f"/{name.lower()}.png": (f"{name.lower()}.png", "image/png") for name in bridge.AVATAR_NAMES},
 }
 TOKEN = re.compile(r"[a-f0-9]{64}\Z")
