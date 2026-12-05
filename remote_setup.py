@@ -23,7 +23,8 @@ LABEL = "com.local.codex-agent-console"
 CONFIG = install.STATE_DIR / "remote.json"
 HERE = Path(__file__).resolve().parent
 CONSOLE_FILES = ("bridge.py", "screen_layout.py", "button_mapping.py", "display_power.py", "connection_log.py",
-                 "remote.py", "remote_setup.py", "wifi_setup.py", "custom_art.py", "install.py", "render_title.swift")
+                 "remote.py", "remote_setup.py", "wifi_setup.py", "custom_art.py", "install.py",
+                 "agent_hub.py", "touch_mapping.py", "render_title.swift")
 PREVIOUS = install.INSTALL_DIR / "previous-console"
 
 
@@ -69,7 +70,7 @@ def rollback():
 def setup(openclaw_cli=None):
     install.STATE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     backup_console()
-    for name in (*CONSOLE_FILES, "agent_hub.py", "touch_mapping.py"):
+    for name in CONSOLE_FILES:
         source = HERE / name
         target = install.INSTALL_DIR / name
         if source != target:

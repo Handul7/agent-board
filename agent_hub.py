@@ -17,6 +17,8 @@ GATEWAY = "ws://127.0.0.1:18789"
 POLL_SECONDS = 5
 FRESH_SECONDS = 25
 RECENT_RESULT_SECONDS = 35
+ALERT_RETENTION_SECONDS = 30 * 86400
+ALERT_MAX_ROWS = 500
 RESULT_STATES = {"done": "complete", "failed": "failed", "error": "failed", "timeout": "failed"}
 PRIORITY = {"attention": 0, "working": 1, "failed": 2, "complete": 3, "ready": 4}
 APPROVAL_METHODS = {"exec": "exec.approval.list", "plugin": "plugin.approval.list", "system": "openclaw.approval.list"}
@@ -69,6 +71,17 @@ def add_alert(db, event_id, source, session, kind, title, at):
                (event_id, source, session, kind, title, at))
 
 
+def prune_alerts(db, now=None):
+    cutoff = (time.time() if now is None else now) - ALERT_RETENTION_SECONDS
+    db.execute("DELETE FROM hub_alerts WHERE seen=1 AND time<?", (cutoff,))
+    db.execute(
+        """DELETE FROM hub_alerts WHERE id NOT IN (
+            SELECT id FROM hub_alerts ORDER BY seen ASC, time DESC, id DESC LIMIT ?
+        )""",
+        (ALERT_MAX_ROWS,),
+    )
+
+
 def inbox(db, titles):
     events = [
         {"id": event, "session": session, "source": source, "kind": kind, "title": title or titles.get(session) or "Codex 작업",
@@ -90,6 +103,7 @@ def mark_read(db, value):
         raise ValueError("알림을 확인할 수 없습니다.")
     with db:
         db.executemany("UPDATE hub_alerts SET seen=1 WHERE id=?", ((item,) for item in ids))
+        prune_alerts(db)
 
 
 class GatewayUnavailable(Exception):
@@ -218,6 +232,7 @@ def sync_openclaw(state_dir, cli, open_db):
         for item in results + notices:
             if item[3] == "attention" or item[-1] >= cutoff:
                 add_alert(db, *item)
+        prune_alerts(db, now)
     screen_layout.write_json(state_dir / "openclaw-board.json", {
         "connection": "connected" if len(approvals) == len(APPROVAL_METHODS) else "partial",
         "seen": now, "activation": previous.get("activation") or start, "tasks": tasks,

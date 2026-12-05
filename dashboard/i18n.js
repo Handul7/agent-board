@@ -443,7 +443,10 @@ const boardEnglish = Object.freeze({
   "투명 배경의 PNG를 권장해요. 사용자 이미지는 정지 그림으로 표시돼요.": "A transparent PNG works best. Custom portraits are shown as still images.",
   "보드에서 이미지를 확인했어요.": "Portrait confirmed on board.",
   "저장됨 · 보드 연결 후 반영": "Saved · applies when the board connects",
-  "적용 대상 캐릭터": "Character slot"
+  "적용 대상 캐릭터": "Character slot",
+  "세션 만료": "Session expired",
+  "로그인 세션이 만료됐어요. 다시 로그인해 주세요.": "Your login session has expired. Sign in again to reconnect.",
+  "다시 로그인": "Sign in again"
 });
 const boardLanguageKey = "agent-board-language";
 let boardLanguagePreference = "";

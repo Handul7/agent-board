@@ -1257,15 +1257,37 @@ $("#board-picker").addEventListener("click", event => {
 });
 showSelectedBoard();
 
+const ACTIVE_POLL_MS = 3200;
+const HIDDEN_POLL_MS = 20000;
+let pollTimer = null;
+let sessionExpired = false;
+
+function scheduleRefresh() {
+  clearTimeout(pollTimer);
+  pollTimer = null;
+  if (sessionExpired) return;
+  pollTimer = setTimeout(refresh, document.hidden ? HIDDEN_POLL_MS : ACTIVE_POLL_MS);
+}
+
 async function refresh() {
   if (updating) return;
   updating = true;
+  clearTimeout(pollTimer);
+  pollTimer = null;
   const host = $("#host");
   try {
-    const response = await fetch("/api/status", {cache:"no-store"});
+    const response = await fetch("/api/status", {cache:"no-store", redirect:"manual"});
+    const contentType = response.headers.get("content-type") || "";
+    if (response.type === "opaqueredirect" || response.status === 401 ||
+        (response.ok && !contentType.includes("application/json"))) {
+      const expired = new Error("session-expired");
+      expired.code = "session-expired";
+      throw expired;
+    }
     if (!response.ok) throw new Error(boardText("Mac 응답 없음"));
     latest = await response.json();
     hostUnavailable = false;
+    sessionExpired = false;
     $("#board-error").hidden = true;
     if (chooseBoard) {
       if (!latest.boards.square.method && latest.boards.round.method) selectedBoard = "round";
@@ -1281,22 +1303,43 @@ async function refresh() {
     access.hidden = !latest.adminOrigin;
     if (latest.adminOrigin) access.textContent = boardPhrase`외부 콘솔 · ${latest.adminOrigin}`;
     $("#checked").textContent = boardPhrase`갱신 ${seenAt(latest.now)}`;
-  } catch {
+  } catch (error) {
     hostUnavailable = true;
     latest = null;
-    host.textContent = boardText("Mac 응답 없음");
+    const isExpired = error?.code === "session-expired";
+    sessionExpired = isExpired;
+    host.textContent = boardText(isExpired ? "세션 만료" : "Mac 응답 없음");
     host.className = "pill offline";
-    const error = $("#board-error");
-    error.textContent = boardText("Mac 대시보드가 응답하지 않아요. 호스트가 켜져 있는지 확인하세요. 자동으로 다시 연결합니다.");
-    error.hidden = false;
+    const banner = $("#board-error");
+    if (isExpired) {
+      const reload = document.createElement("button");
+      reload.type = "button";
+      reload.className = "plain";
+      reload.textContent = boardText("다시 로그인");
+      reload.style.marginLeft = "10px";
+      reload.addEventListener("click", () => location.reload());
+      banner.replaceChildren(document.createTextNode(boardText("로그인 세션이 만료됐어요. 다시 로그인해 주세요.")), reload);
+    } else {
+      banner.textContent = boardText("Mac 대시보드가 응답하지 않아요. 호스트가 켜져 있는지 확인하세요. 자동으로 다시 연결합니다.");
+    }
+    banner.hidden = false;
     for (const view of views) {
       view.data.method = null; view.data.example = true;
       view.data.applied = false; view.data.buttonsApplied = false;
       view.data.supportsTouch = false; view.data.touchApplied = false;
       view.data.supportsDisplay = false; view.data.screen = {}; view.data.powerApplied = false; view.paint();
     }
-  } finally { updating = false; }
+  } finally {
+    updating = false;
+    scheduleRefresh();
+  }
 }
-$("#refresh").addEventListener("click", refresh);
+$("#refresh").addEventListener("click", () => {
+  if (sessionExpired) location.reload();
+  else refresh();
+});
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && !sessionExpired) refresh();
+  else scheduleRefresh();
+});
 refresh();
-setInterval(refresh, 3200);
