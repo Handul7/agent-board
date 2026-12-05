@@ -16,6 +16,11 @@ const BLE_SERVICE = "87347a44-f791-4c5b-8d8c-45366063c2a9";
 const BLE_INFO = "dd5db409-456d-4c51-ba0d-7767606a9867";
 const BLE_WIFI = "a32f5a7f-f210-483d-85b8-383154f89f18";
 const BLE_WIFI_SCAN = "a32f5a7f-f210-483d-85b8-383154f89f19";
+function boardBluetoothFilters(board, deviceName) {
+  const fallback = board === "round" ? "Agent Board Round" : "Agent Board Square";
+  return [...new Set([deviceName, fallback].filter(Boolean))]
+    .map(name => ({name, services:[BLE_SERVICE]}));
+}
 const KEY_LABELS = {
   square: [boardText("GPIO18 짧게"),boardText("GPIO18 길게"),boardText("BOOT 짧게"),boardText("BOOT 길게"),boardText("PWR 짧게")],
   round: [null,null,boardText("BOOT 짧게"),boardText("BOOT 길게"),boardText("PWR 짧게")]
@@ -65,7 +70,7 @@ const timeAgo = value => {
   if (minutes < 1440) return `${Math.floor(minutes / 60)} h ago`;
   return `${Math.floor(minutes / 1440)} d ago`;
 };
-const methodLabel = method => method === "wifi" ? "Wi-Fi · Funnel" : method === "usb" ? "USB" : "";
+const methodLabel = method => method === "ble" ? "Bluetooth LE" : method === "wifi" ? "Wi-Fi · Funnel" : method === "usb" ? "USB" : "";
 const minutes = value => value ? Number(value.slice(0, 2))*60 + Number(value.slice(3)) : null;
 const asTime = value => value === null ? "" :
   [Math.floor(value / 60), value % 60].map(number => String(number).padStart(2, "0")).join(":");
@@ -109,8 +114,15 @@ class BoardView {
     this.data = {cards:EMPTY_CARDS, example:true};
     this.root = $("#board-template").content.firstElementChild.cloneNode(true);
     this.root.classList.add(id);
+    this.liveBle = new BoardBleLive(id, message => {
+      this.bleLiveMessage = message;
+      this.paintPower();
+    }, () => this.data.name);
+    $(".ble-live-connect", this.root).addEventListener("click", () => this.liveBle.start());
+    $(".ble-live-stop", this.root).addEventListener("click", () => this.liveBle.stop());
     this.workArea = $(".settings-workspace", this.root);
     $(".setup-wifi", this.root).addEventListener("click", () => this.openSettings("wifi", true));
+    $(".setup-ble", this.root).addEventListener("click", () => this.openSettings("ble", true));
     $(".copy-summary", this.root).addEventListener("click", () => this.copySummary());
     $(".edit-gestures", this.root).addEventListener("click", () => this.openSettings("touch", true));
     $(".try-gestures", this.root).addEventListener("click", () => {
@@ -466,6 +478,7 @@ class BoardView {
     if (!dirtyPower) this.draftPower = {...this.savedPower};
     if (!this.initialStatus) {
       if (latest.demo && !this.activeEditor) this.previewMode = "design";
+      if (!latest.demo && ["127.0.0.1", "localhost"].includes(location.hostname)) this.liveBle.restore();
       this.initialStatus = true;
     }
     this.data = data;
@@ -473,11 +486,12 @@ class BoardView {
   }
   paint() {
     const data = this.data;
+    $("h2", this.root).textContent = data.name || this.config.name;
     const [label, state] = statusOf(data);
     const tag = $(".connection", this.root);
     tag.hidden = Boolean(latest?.demo);
     tag.className = `connection pill ${state}`;
-    tag.textContent = data.method === "wifi" ? boardText("Wi-Fi 연결됨")
+    tag.textContent = data.method === "ble" ? boardText("BLE 작업 연결됨") : data.method === "wifi" ? boardText("Wi-Fi 연결됨")
       : data.method === "usb" ? boardText("USB 연결됨") : label;
     this.paintSetup();
     $(".signal-fact", this.root).hidden = !Number.isFinite(data.rssi);
@@ -515,10 +529,12 @@ class BoardView {
     const returning = Boolean(this.data.lastMethod);
     $(".setup-title", setup).textContent = boardText(demo ? "기기 없이 둘러보기" : returning ? "보드 연결 확인" : "보드 연결하기");
     $(".setup-description", setup).textContent = boardText(demo ? "예시 화면에서 배치와 조작을 시험할 수 있어요."
-      : returning ? this.data.lastMethod === "usb" ? "마지막 연결은 USB예요. 데이터 케이블로 이 Mac에 다시 연결하세요."
+      : returning ? this.data.lastMethod === "ble" ? "BLE 작업 연결을 열고 전송 시작을 눌러 보드를 다시 선택하세요."
+        : this.data.lastMethod === "usb" ? "마지막 연결은 USB예요. 데이터 케이블로 이 Mac에 다시 연결하세요."
         : "마지막 연결은 Wi-Fi예요. 보드 전원과 2.4GHz 공유기 또는 핫스팟을 확인하세요."
       : "펌웨어를 올린 보드를 Mac에 USB로 연결하거나, Wi-Fi로 등록하세요.");
-    $(".setup-wifi", setup).hidden = demo;
+    $(".setup-wifi", setup).hidden = demo || this.data.lastMethod === "ble";
+    $(".setup-ble", setup).hidden = demo;
   }
   async copySummary() {
     const data = this.data;
@@ -612,7 +628,7 @@ class BoardView {
     const local = ["127.0.0.1", "localhost"].includes(location.hostname);
     const ready = Boolean(local && latest && !latest.demo && latest.origin && this.data.paired);
     const usb = ready && Boolean(this.data.usbConnected);
-    const bluetooth = ready && Boolean(navigator.bluetooth?.requestDevice) && this.data.method !== "wifi";
+    const bluetooth = ready && Boolean(navigator.bluetooth?.requestDevice) && this.data.method !== "wifi" && !this.liveBle.running;
     return {local, usb, bluetooth};
   }
   paintWifi() {
@@ -777,12 +793,11 @@ class BoardView {
   }
   async openWifiBluetooth() {
     if (this.wifiBluetooth?.device.gatt.connected) return this.wifiBluetooth;
-    const name = this.id === "round" ? "Agent Board Round" : "Agent Board Square";
     let device;
     let characteristic;
     let service;
     try {
-      device = await navigator.bluetooth.requestDevice({filters:[{name, services:[BLE_SERVICE]}]});
+      device = await navigator.bluetooth.requestDevice({filters:boardBluetoothFilters(this.id, this.data.name)});
       const server = await device.gatt.connect();
       service = await server.getPrimaryService(BLE_SERVICE);
       characteristic = await service.getCharacteristic(BLE_WIFI);
@@ -1099,7 +1114,11 @@ class BoardView {
       : boardText("화면 켜기·끄기");
     quick.disabled = !latest || !supportsDisplay || typeof screen.screenOn !== "boolean" || !!this.powerBusy;
     $(".ble-start", this.root).disabled = !latest || latest.demo || !supportsDisplay || this.pairBusy;
-    $(".ble-connect", this.root).disabled = !latest || latest.demo || !navigator.bluetooth?.requestDevice || !!this.bleBusy;
+    $(".ble-connect", this.root).disabled = !latest || latest.demo || !navigator.bluetooth?.requestDevice || !!this.bleBusy || this.liveBle.running;
+    $(".ble-live-connect", this.root).disabled = !latest || latest.demo || !navigator.bluetooth?.requestDevice ||
+      !["127.0.0.1", "localhost"].includes(location.hostname) || this.liveBle.running || !!this.bleBusy;
+    $(".ble-live-stop", this.root).hidden = !this.liveBle.running;
+    $(".ble-live-state", this.root).textContent = this.bleLiveMessage || boardText("보드를 깨우고 BOOT를 길게 누른 뒤 BLE 작업 전송을 시작하세요.");
     $(".ble-help", this.root).textContent = this.bleMessage || (latest?.demo
       ? boardText("데모에서는 Bluetooth 기기를 연결할 수 없어요.")
       : !navigator.bluetooth ? boardText("Mac의 Chrome에서 Bluetooth 설정을 열어 주세요.")
@@ -1158,8 +1177,7 @@ class BoardView {
     this.paintPower();
     let step = "device", device;
     try {
-      const name = this.id === "round" ? "Agent Board Round" : "Agent Board Square";
-      device = await navigator.bluetooth.requestDevice({filters:[{name, services:[BLE_SERVICE]}]});
+      device = await navigator.bluetooth.requestDevice({filters:boardBluetoothFilters(this.id, this.data.name)});
       step = "connection";
       const server = await device.gatt.connect();
       step = "service";
@@ -1254,7 +1272,8 @@ async function refresh() {
       chooseBoard = false;
     }
     document.dispatchEvent(new CustomEvent("agent-board-status", {detail:latest.hub}));
-    host.textContent = latest.demo ? boardText("로컬 예시") : boardText("Mac 연결됨");
+    host.textContent = latest.demo ? boardText("로컬 예시")
+      : latest.hostName ? `${latest.hostName} · ${boardText("연결됨")}` : boardText("Mac 연결됨");
     host.className = "pill live";
     for (const view of views) view.update(latest.boards[view.id]);
     showSelectedBoard();

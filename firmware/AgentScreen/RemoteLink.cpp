@@ -12,6 +12,7 @@
 #include <esp_system.h>
 #include <esp_wifi.h>
 #include <mbedtls/base64.h>
+#include <mbedtls/platform.h>
 #include <time.h>
 
 #include "FunnelRoots.h"
@@ -22,6 +23,12 @@ namespace {
 constexpr size_t kMaxSnapshot = 105000;
 constexpr uint32_t kPollMs = 3500;
 constexpr char kNamespace[] = "codex-screen";
+
+void *tlsCalloc(size_t count, size_t size) {
+  // Keep TLS record buffers out of the internal heap used by the AMOLED driver.
+  void *memory = heap_caps_calloc(count, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  return memory ? memory : heap_caps_calloc(count, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+}
 struct Settings {
   char ssid[33];
   char password[65];
@@ -44,9 +51,9 @@ std::atomic<uint16_t> lastWifiReason{0};
 std::atomic<uint32_t> wifiDisconnects{0};
 uint32_t bootId = 0;
 unsigned resetReason = 0;
-uint32_t requestFailures = 0;
-int lastRequestError = 0;
-int lastTlsError = 0;
+std::atomic<uint32_t> requestFailures{0};
+std::atomic<int> lastRequestError{0};
+std::atomic<int> lastTlsError{0};
 uint32_t screenReport = 55U << 1;
 uint64_t screenRotationRevision = 0;
 std::atomic<BoardView> currentView{BoardView::Home};
@@ -147,7 +154,7 @@ void poll(const char *previous, uint32_t selected) {
   snprintf(linkHeader, sizeof(linkHeader), "%08lx,%u,%lu,%u,%lu,%d,%d",
            static_cast<unsigned long>(bootId), resetReason,
            static_cast<unsigned long>(wifiDisconnects.load()), unsigned(lastWifiReason.load()),
-           static_cast<unsigned long>(requestFailures), lastRequestError, lastTlsError);
+           static_cast<unsigned long>(requestFailures.load()), lastRequestError.load(), lastTlsError.load());
   request.addHeader("X-Board-Link", linkHeader);
   request.addHeader("X-Board-Views", "1");
   request.addHeader("X-Board-View-Hints", "1");
@@ -255,6 +262,16 @@ bool save(char *frame) {
     }
     return erased && !values.isKey("wifi");
   }
+  if (strncmp(frame, "URL,", 4) == 0) {
+    // Change hosts without exporting or replacing saved Wi-Fi credentials.
+    Settings next{};
+    if (values.getBytes("wifi", &next, sizeof(next)) != sizeof(next)) return false;
+    next.ssid[sizeof(next.ssid) - 1] = '\0';
+    next.password[sizeof(next.password) - 1] = '\0';
+    next.token[sizeof(next.token) - 1] = '\0';
+    if (!decode(frame + 4, next.url, sizeof(next.url))) return false;
+    return valid(next) && values.putBytes("wifi", &next, sizeof(next)) == sizeof(next);
+  }
   char *fields[4] = {frame};
   for (size_t i = 1; i < 4; ++i) {
     char *separator = strchr(fields[i - 1], ',');
@@ -280,6 +297,8 @@ bool begin() {
   settings.url[sizeof(settings.url) - 1] = '\0';
   settings.token[sizeof(settings.token) - 1] = '\0';
   if (!valid(settings)) return false;
+  // Install once, before Wi-Fi authentication and the HTTPS worker use Mbed TLS.
+  if (psramFound()) mbedtls_platform_set_calloc_free(tlsCalloc, heap_caps_free);
   bootId = esp_random();
   resetReason = static_cast<unsigned>(esp_reset_reason());
   incoming = xQueueCreate(1, sizeof(Packet));
@@ -293,6 +312,14 @@ bool begin() {
 LinkStatus linkStatus() {
   return {httpStatus.load(), disconnectReason.load(), associated.load(),
           incoming && WiFi.status() == WL_CONNECTED, networkTime.load()};
+}
+
+void printDiagnostics(Print &output) {
+  output.printf("NET CHECK http=%d tls=%d failures=%lu heap=%lu largest=%lu ip=%s dns=%s\n",
+    httpStatus.load(), lastTlsError.load(), static_cast<unsigned long>(requestFailures.load()),
+    static_cast<unsigned long>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+    static_cast<unsigned long>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+    WiFi.localIP().toString().c_str(), WiFi.dnsIP().toString().c_str());
 }
 
 void watchUsb(bool active) {

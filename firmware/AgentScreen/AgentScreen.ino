@@ -133,6 +133,7 @@ Roster roster;
 ScreenLayout layout = kDefaultLayout;
 bool wifiConfigured = false;
 bool wifiLive = false;
+bool bleLive = false;
 bool wifiPanel = false;
 bool wifiHelp = false;
 uint32_t wifiHelpAt = 0;
@@ -908,8 +909,9 @@ bool applyLayout(const char *frame) {
 }
 
 void useUsb() {
-  if (wifiLive) {
+  if (wifiLive || bleLive) {
     wifiLive = false;
+    bleLive = false;
     clearOverview();
     roster.replace("");
     for (auto &title : titles) title.badge = 0;
@@ -1013,10 +1015,56 @@ bool startPairing(const char *frame) {
   return true;
 }
 
+bool applySnapshot(char *frames) {
+  bool valid = true;
+  char *line = frames;
+  char *end = strchr(line, '\n');
+  while (valid && end) {
+    *end = '\0';
+    switch (*line) {
+      case '#': valid = applyLayout(line + 1); break;
+      case ')': valid = applyPortrait(line + 1); break;
+      case '%': valid = applyButtons(line + 1); break;
+      case '$': valid = applyTouchMapping(line + 1); break;
+      case '&': valid = applyPower(line + 1); break;
+      case '[': valid = setClock(line + 1); break;
+      case '*': valid = startPairing(line + 1); break;
+      case '!': valid = applyRoster(line + 1); break;
+      case '^': valid = applyTitle(line + 1); break;
+      case '>': valid = applyOverview(line + 1); break;
+      case '-': valid = applyNotice(line + 1); break;
+      default: valid = false;
+    }
+    line = end + 1;
+    end = strchr(line, '\n');
+  }
+  return valid && !*line && liveMode;
+}
+
+void readBluetooth() {
+  nearby::LivePacket packet;
+  if (nearby::takeLive(packet)) {
+    if (!usbActive && nearby::liveConnected()) {
+      if (!bleLive) {
+        clearOverview();
+        roster.replace("");
+        for (auto &title : titles) title.badge = 0;
+      }
+      bleLive = true;
+      wifiLive = false;
+      remote::watchUsb(true);
+      nearby::confirmLive(applySnapshot(packet.frames) ? packet.revision : "");
+      Serial.println("BLE SNAPSHOT");
+    } else nearby::confirmLive("");
+    free(packet.frames);
+  }
+  if (bleLive && nearby::liveConnected()) lastLinkPacket = millis();
+}
+
 void readNetwork() {
   remote::Packet packet;
   if (!remote::receive(packet)) return;
-  if (!usbActive) {
+  if (!usbActive && !bleLive) {
     if (packet.frames && packet.frames[0] == '#') {
       if (!wifiLive) {
         wifiLive = true;
@@ -1024,28 +1072,7 @@ void readNetwork() {
         roster.replace("");
         for (auto &title : titles) title.badge = 0;
       }
-      bool valid = true;
-      char *line = packet.frames;
-      char *end = strchr(line, '\n');
-      while (valid && end) {
-        *end = '\0';
-        switch (*line) {
-          case '#': valid = applyLayout(line + 1); break;
-          case ')': valid = applyPortrait(line + 1); break;
-          case '%': valid = applyButtons(line + 1); break;
-          case '$': valid = applyTouchMapping(line + 1); break;
-          case '&': valid = applyPower(line + 1); break;
-          case '*': valid = startPairing(line + 1); break;
-          case '!': valid = applyRoster(line + 1); break;
-          case '^': valid = applyTitle(line + 1); break;
-          case '>': valid = applyOverview(line + 1); break;
-          case '-': valid = applyNotice(line + 1); break;
-          default: valid = false;
-        }
-        line = end + 1;
-        end = strchr(line, '\n');
-      }
-      if (valid && liveMode) remote::confirm(packet.revision, activeBadge);
+      if (applySnapshot(packet.frames)) remote::confirm(packet.revision, activeBadge);
     } else if (!packet.frames && wifiLive) {
       lastLinkPacket = millis();
     }
@@ -1112,10 +1139,10 @@ void drawConnectionPanel() {
   if (!displayReady || !screenLit) return;
   display.fillScreen(kBackground);
   printCentered("CONNECTION", 54, 4, kWhite);
-  const char *method = wifiLive ? "WI-FI" : liveMode ? "USB" : "OFFLINE";
+  const char *method = bleLive ? "BLE" : wifiLive ? "WI-FI" : liveMode ? "USB" : "OFFLINE";
   printCentered(method, 190, 6, liveMode ? kStatuses[0].color : kMuted);
   lastConnectionStage = connectionStage();
-  lastConnectionWireless = wifiLive;
+  lastConnectionWireless = wifiLive || bleLive;
   printCentered(lastConnectionStage, 284, 2, kMuted);
   printCentered("TAP TO RETURN", 406, 2, kWhite);
 }
@@ -1159,6 +1186,8 @@ void updateScreen(uint32_t now) {
   const bool light = pin || (allowed ? (!idleMs || now - lastActivity < idleMs || alertWake) : wakeOverride);
   nearby::report(displayReady && light, displayPower.brightness, epoch >= 1700000000);
   remote::reportScreen(displayReady && light, displayPower.brightness, epoch >= 1700000000, nearby::state(), displayPower.rotation, displayPower.rotationRevision);
+  nearby::reportLive(activeBadge, uint8_t(visibleView()), displayReady && light, displayPower.brightness,
+                     epoch >= 1700000000, displayPower.rotation, displayPower.rotationRevision, usbActive);
   if (!displayReady) return;
   const bool changed = screenLit != light;
   if (changed) {
@@ -1489,7 +1518,10 @@ void loop() {
       Serial.printf("WIFI LINK config=%u assoc=%u ip=%u sntp=%u reason=%u http=%d\n",
         unsigned(wifiConfigured), unsigned(wifi.associated), unsigned(wifi.hasAddress),
         unsigned(wifi.networkTime), unsigned(wifi.disconnectReason), wifi.httpStatus);
+    } else if (input == 'Z') {
+      remote::printDiagnostics(Serial);
     } else if (input == 'w') {
+      Serial.println("BLE LIVE V1");
       Serial.println("WIFI SETUP BLE V2");
       Serial.println("WIFI SCAN USB V1");
     } else if (input == 'W') {
@@ -1513,14 +1545,16 @@ void loop() {
 
   if (usbActive && millis() - lastUsbPacket >= kLinkTimeoutMs) {
     usbActive = false;
-    remote::watchUsb(false);
+    if (!bleLive) remote::watchUsb(false);
   }
+  readBluetooth();
   readNetwork();
   const uint32_t now = millis();
   serviceBluetoothWifi(now);
   updateScreen(now);
   if (liveMode && now - lastLinkPacket >= (wifiLive ? kWifiTimeoutMs : kLinkTimeoutMs)) {
-    wifiLive = false;
+    wifiLive = bleLive = false;
+    remote::watchUsb(false);
     remote::confirm("", 0);
     liveMode = false;
     rosterMode = false;
@@ -1543,7 +1577,7 @@ void loop() {
   if ((wifiPanel && !remote::servicePortal()) || (wifiHelp && now - wifiHelpAt >= 5000) ||
       (connectionPanel && now - connectionPanelAt >= 10000)) closePanel();
   if (screenLit && connectionPanel && visibleView() == BoardView::Connection &&
-      (lastConnectionWireless != wifiLive || strcmp(lastConnectionStage, connectionStage()) != 0))
+      (lastConnectionWireless != (wifiLive || bleLive) || strcmp(lastConnectionStage, connectionStage()) != 0))
     drawConnectionPanel();
   remote::reportView(visibleView());
   redrawContent(now);

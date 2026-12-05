@@ -14,6 +14,7 @@ import sqlite3
 import subprocess
 import threading
 import time
+from urllib.parse import urlsplit
 
 import agent_hub
 import bridge
@@ -30,6 +31,7 @@ WEB = Path(__file__).with_name("dashboard")
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/portraits.js": ("portraits.js", "text/javascript; charset=utf-8"),
+    "/ble-live.js": ("ble-live.js", "text/javascript; charset=utf-8"),
     "/i18n.js": ("i18n.js", "text/javascript; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/motion.js": ("motion.js", "text/javascript; charset=utf-8"),
@@ -54,6 +56,7 @@ class State:
         state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.lock = threading.RLock()
         self.heartbeats = {}
+        self.ble_heartbeats = {}
         self.previous_wifi = {} if demo else connection_log.last_responses(state_dir / "connection.log")
         self.cards_cache = {}
         self.packet_cache = {}
@@ -153,15 +156,18 @@ class State:
             urls = config.get("origin", "")
             boards = {}
             for board in screen_layout.BOARDS:
-                seen = self.heartbeats.get(board, {})
+                wifi = self.heartbeats.get(board, {})
+                ble = self.ble_heartbeats.get(board, {})
+                seen = ble if ble.get("time", 0) > wifi.get("time", 0) else wifi
+                transport = "ble" if seen is ble and ble else "wifi"
                 usb = self.usb_status(board)
-                recent = bool(seen and time.time() - seen["time"] < BOARD_ONLINE_SECONDS)
+                recent = bool(seen and time.time() - seen["time"] < (90 if transport == "ble" else BOARD_ONLINE_SECONDS))
                 usb_recent = bool(usb and time.time() - usb["time"] < 8)
-                active = seen if recent or not usb_recent else usb
+                active = usb if usb_recent else seen
                 wifi_time = seen.get("time", self.previous_wifi.get(board, 0))
                 usb_time = usb.get("time", 0)
                 last_seen = max(wifi_time, usb_time)
-                last_method = ("wifi" if wifi_time >= usb_time else "usb") if last_seen else None
+                last_method = (transport if wifi_time >= usb_time else "usb") if last_seen else None
                 cards = active.get("cards")
                 overview = active.get("overview")
                 if cards is None or overview is None:
@@ -178,11 +184,16 @@ class State:
                 buttons = button_mapping.load(self.state_dir, board)
                 touch = touch_mapping.load(self.state_dir, board)
                 power = display_power.load(self.state_dir, board)
-                wifi_applied = recent and revision is not None and seen.get("applied") == revision
-                usb_active = not recent and usb_recent
+                wifi_applied = recent and not usb_recent and revision is not None and seen.get("applied") == revision
+                usb_active = usb_recent
                 art = custom_art.load(self.state_dir, board)
+                device_names = config.get("deviceNames") or {}
+                device_name = device_names.get(board) if isinstance(device_names, dict) else None
+                if not isinstance(device_name, str) or not re.fullmatch(r"[ -~]{1,28}", device_name):
+                    device_name = None
                 boards[board] = {
-                    "method": "wifi" if recent else "usb" if usb_recent else None,
+                    "name": device_name,
+                    "method": "usb" if usb_recent else transport if recent else None,
                     "usbConnected": usb_recent,
                     "lastMethod": last_method, "lastSeen": last_seen or None,
                     "selected": active.get("selected"),
@@ -223,8 +234,9 @@ class State:
                     "example": not (recent or usb_recent),
                 }
             return {
-                "host": "연결됨", "demo": self.demo,
-                "origin": urls, "adminOrigin": config.get("adminOrigin", ""),
+                "host": "연결됨", "hostName": config.get("hostLabel") or os.uname().nodename,
+                "demo": self.demo,
+                "origin": urls, "adminOrigin": config.get("cloudflareOrigin") or config.get("adminOrigin", ""),
                 "boards": boards, "now": time.time(), "timezone": display_power.timezone()[1],
                 "hub": self.hub(boards["square"]["cards"]),
             }
@@ -353,7 +365,7 @@ class Admin(Handler):
             self.send(404)
 
     def do_POST(self):
-        match = re.fullmatch(r"/api/(layout|buttons|touch|power|portrait|rotation|screen|pairing|wifi|wifi-bluetooth|wifi-scan)/(square|round)", self.path)
+        match = re.fullmatch(r"/api/(layout|buttons|touch|power|portrait|rotation|screen|pairing|wifi|wifi-bluetooth|wifi-scan|ble-live)/(square|round)", self.path)
         origin = self.request_origin()
         if not origin or self.headers.get("Origin") != origin:
             self.send(403)
@@ -381,6 +393,50 @@ class Admin(Handler):
                 self.send_json(200, setting)
                 return
             kind, board = match.groups()
+            if kind == "ble-live":
+                if not self.allow_local_setup or state.demo:
+                    self.send_json(403, {"error": "이 Mac의 Chrome에서 BLE 작업 전송을 사용하세요."})
+                    return
+                if not isinstance(setting, dict) or set(setting) != {"report"}:
+                    raise ValueError("BLE 보드 응답을 확인하세요.")
+                report = setting["report"]
+                if (not isinstance(report, dict) or type(report.get("version")) is not int or
+                        report["version"] != 1 or report.get("model") != board or
+                        type(report.get("selected")) is not int or not 0 <= report["selected"] <= 0xFFFFFFFF or
+                        type(report.get("view")) is not int or not 0 <= report["view"] <= 5 or
+                        type(report.get("usb")) is not bool or not isinstance(report.get("screen"), str) or
+                        not isinstance(report.get("revision"), str) or
+                        not re.fullmatch(r"[a-f0-9]{32}|", report["revision"])):
+                    raise ValueError("BLE 보드 응답을 확인하세요.")
+                screen = display_power.device_report(report.get("screen", ""))
+                if not screen:
+                    raise ValueError("BLE 화면 응답을 확인하세요.")
+                with state.lock:
+                    display_power.sync_rotation(state.state_dir, board, screen)
+                    revision, packet = state.packet(board, report["selected"], 3, 4, 4, True, 2)
+                    applied = report["revision"] == revision.strip('"')
+                    if report["revision"] and not report.get("usb"):
+                        state.ble_heartbeats[board] = {
+                            "time": time.time(), "selected": report["selected"], "rssi": None,
+                            "applied": revision if applied else "",
+                            "layout": screen_layout.load(state.state_dir, board),
+                            "buttons": button_mapping.load(state.state_dir, board), "buttonsVersion": 3,
+                            "supportsPriority": True, "touch": touch_mapping.load(state.state_dir, board),
+                            "touchVersion": 4, "supportsDisplay": True, "displayVersion": 4,
+                            "power": display_power.load(state.state_dir, board),
+                            "art": custom_art.load(state.state_dir, board), "screen": screen,
+                            "view": ("home", "agent", "alerts", "connection", "wifi", "pairing")[report["view"]],
+                            "viewVersion": 2,
+                        }
+                    if not applied:
+                        line = packet.index(b"\n") + 1
+                        packet = packet[:line] + f"[{int(time.time())}\n".encode("ascii") + packet[line:]
+                    self.send_json(200, {
+                        "revision": revision.strip('"'), "applied": applied,
+                        "packet": None if applied or report.get("usb") else base64.b64encode(packet).decode("ascii"),
+                        "usb": bool(report.get("usb")),
+                    })
+                return
             if kind in ("wifi", "wifi-bluetooth", "wifi-scan"):
                 if not self.allow_local_setup or state.demo:
                     self.send_json(403, {"error": "이 Mac의 로컬 대시보드에서 Wi-Fi를 등록해 주세요."})
@@ -437,6 +493,15 @@ class ExternalAdmin(Admin):
 
     def request_origin(self):
         config = self.server.state.config()
+        cloudflare_origin = config.get("cloudflareOrigin")
+        cloudflare_user = config.get("cloudflareUser")
+        # The dedicated cloudflared ingress validates this application's Access
+        # JWT before forwarding to this loopback-only listener.
+        if (cloudflare_origin and cloudflare_user and
+                self.headers.get("Host") == urlsplit(cloudflare_origin).netloc and
+                self.headers.get("Cf-Access-Jwt-Assertion") and
+                self.headers.get("Cf-Access-Authenticated-User-Email", "").casefold() == cloudflare_user.casefold()):
+            return cloudflare_origin
         user = config.get("adminUser")
         origin = config.get("adminOrigin")
         if user and origin and self.headers.get("Tailscale-User-Login", "").casefold() == user.casefold():

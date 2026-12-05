@@ -32,6 +32,14 @@ def make_packet(config, board, values):
     if not 1 <= len(ssid) <= 32 or len(password) > 64:
         raise ValueError("Wi-Fi 이름은 32바이트, 비밀번호는 64바이트까지 입력할 수 있어요.")
 
+    url, token = _endpoint(config, board)
+    fields = (base64.b64encode(ssid), base64.b64encode(password), base64.b64encode(url), token.encode("ascii"))
+    return b"~" + b",".join(fields) + b"\n"
+
+
+def _endpoint(config, board):
+    if board not in ("round", "square"):
+        raise ValueError("보드 모델을 확인해 주세요.")
     token = (config.get("tokens") or {}).get(board, "")
     origin = urlsplit(config.get("origin", ""))
     if (origin.scheme != "https" or not re.fullmatch(r"[a-z0-9.-]+\.ts\.net", origin.netloc)
@@ -40,8 +48,14 @@ def make_packet(config, board, values):
     url = f"https://{origin.netloc}/v1/board/{board}".encode("ascii")
     if len(url) > 224:
         raise BoardUnavailable("보드용 Tailscale 주소가 너무 길어요.")
-    fields = (base64.b64encode(ssid), base64.b64encode(password), base64.b64encode(url), token.encode("ascii"))
-    return b"~" + b",".join(fields) + b"\n"
+    return url, token
+
+
+def update_endpoint(config, board, port=None):
+    """Retain the board's SSID, password and token while moving its HTTPS host."""
+    url, _ = _endpoint(config, board)
+    with registered_connection(board, port) as connection:
+        send_packet(connection, b"~URL," + base64.b64encode(url) + b"\n")
 
 
 

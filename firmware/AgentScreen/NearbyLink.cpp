@@ -4,6 +4,7 @@
 #include <BLEDevice.h>
 #include <BLESecurity.h>
 #include <WiFi.h>
+#include <Preferences.h>
 #include <array>
 #include <mutex>
 #include <atomic>
@@ -16,6 +17,7 @@ constexpr char kService[] = "87347a44-f791-4c5b-8d8c-45366063c2a9";
 constexpr char kCharacteristic[] = "dd5db409-456d-4c51-ba0d-7767606a9867";
 constexpr char kWifiCharacteristic[] = "a32f5a7f-f210-483d-85b8-383154f89f18";
 constexpr char kScanCharacteristic[] = "a32f5a7f-f210-483d-85b8-383154f89f19";
+constexpr char kLiveCharacteristic[] = "a32f5a7f-f210-483d-85b8-383154f89f20";
 constexpr uint32_t kWindowMs = 150000;
 std::atomic<bool> windowOpen{false};
 std::atomic<bool> authenticated{false};
@@ -44,6 +46,88 @@ bool scanning = false;
 std::mutex scanLock;
 std::array<AccessPoint, kWifiResults> scanResults{};
 uint8_t scanCount = 0;
+QueueHandle_t liveQueue = nullptr;
+std::mutex liveLock;
+char liveReport[256] = "{\"version\":1}";
+char liveRevision[33]{};
+char *liveBuffer = nullptr;
+char receivingRevision[33]{};
+uint32_t liveLength = 0, liveOffset = 0, liveHash = 0;
+uint32_t lastLiveWrite = 0;
+uint8_t liveResult = 0;
+bool liveRemembered = false;
+bool resumeOnly = false;
+
+void resetLive() {
+  free(liveBuffer);
+  liveBuffer = nullptr;
+  liveLength = liveOffset = 0;
+}
+
+uint32_t read32(const char *bytes) {
+  const auto *p = reinterpret_cast<const uint8_t *>(bytes);
+  return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
+}
+
+class LiveStream : public BLECharacteristicCallbacks {
+ public:
+  void onRead(BLECharacteristic *characteristic) override {
+    // The stack enforces ENC_MITM before invoking this protected attribute.
+    // A restored bond can resume without another authentication-complete callback.
+    authenticated.store(true);
+    const std::lock_guard<std::mutex> lock(liveLock);
+    characteristic->setValue(reinterpret_cast<uint8_t *>(liveReport), strlen(liveReport));
+  }
+  void onWrite(BLECharacteristic *characteristic) override {
+    const String data = characteristic->getValue();
+    const std::lock_guard<std::mutex> lock(liveLock);
+    if (!data.length()) return;
+    authenticated.store(true);
+    lastLiveWrite = millis();
+    const uint8_t command = data[0];
+    if (command == 0 && data.length() == 1) return;
+    if (command == 1 && data.length() == 41) {
+      resetLive();
+      const uint32_t length = read32(data.c_str() + 33);
+      if (length == 0 || length > 105000 || uxQueueMessagesWaiting(liveQueue)) {
+        liveResult = 3;
+        return;
+      }
+      for (uint8_t i = 1; i <= 32; ++i) {
+        if (!isxdigit(static_cast<unsigned char>(data[i]))) { liveResult = 3; return; }
+      }
+      liveBuffer = static_cast<char *>(ps_malloc(length + 1));
+      if (!liveBuffer) { liveResult = 3; return; }
+      liveLength = length;
+      liveHash = read32(data.c_str() + 37);
+      memcpy(receivingRevision, data.c_str() + 1, 32);
+      liveResult = 1;
+    } else if (command == 2 && data.length() > 5 && liveBuffer) {
+      const uint32_t offset = read32(data.c_str() + 1);
+      const size_t count = data.length() - 5;
+      if (offset != liveOffset || count > liveLength - liveOffset) {
+        resetLive(); liveResult = 3; return;
+      }
+      memcpy(liveBuffer + liveOffset, data.c_str() + 5, count);
+      liveOffset += count;
+    } else if (command == 3 && data.length() == 1 && liveBuffer) {
+      uint32_t hash = 2166136261u;
+      for (uint32_t i = 0; i < liveOffset; ++i) hash = (hash ^ uint8_t(liveBuffer[i])) * 16777619u;
+      if (liveLength != liveOffset || hash != liveHash || liveBuffer[0] != '#' ||
+          liveBuffer[liveLength - 1] != '\n' || memchr(liveBuffer, 0, liveLength)) {
+        resetLive(); liveResult = 3; return;
+      }
+      liveBuffer[liveLength] = '\0';
+      LivePacket packet{liveBuffer, {}};
+      memcpy(packet.revision, receivingRevision, 32);
+      if (xQueueSend(liveQueue, &packet, 0) != pdTRUE) { resetLive(); liveResult = 3; return; }
+      liveBuffer = nullptr;
+      liveResult = 2;
+    } else {
+      resetLive(); liveResult = 3;
+    }
+  }
+};
 
 void updateScan() {
   if (scanRequested.exchange(false)) {
@@ -160,6 +244,12 @@ class Connection : public BLEServerCallbacks {
   void onDisconnect(BLEServer *) override {
     authenticated.store(false);
     wifiArmed.store(false);
+    windowOpen.store(false);
+    const std::lock_guard<std::mutex> lock(liveLock);
+    resetLive();
+    liveRevision[0] = 0;
+    lastLiveWrite = 0;
+    liveResult = 0;
   }
 };
 
@@ -222,10 +312,14 @@ void publish(uint32_t value) {
 
 bool initialize() {
   if (server) return true;
+#ifdef AGENT_BOARD_BLE_NAME
+  BLEDevice::init(AGENT_BOARD_BLE_NAME);
+#else
 #if defined(AGENT_BOARD_ROUND_175) || defined(AGENT_BOARD_ROUND_175C)
   BLEDevice::init("Agent Board Round");
 #else
   BLEDevice::init("Agent Board Square");
+#endif
 #endif
   static BLESecurity security;
   security.setCapability(ESP_IO_CAP_OUT);
@@ -239,7 +333,15 @@ bool initialize() {
   static Connection connection;
   server->setCallbacks(&connection);
   server->advertiseOnDisconnect(false);
-  auto *service = server->createService(BLEUUID(String(kService)), 16);
+  auto *service = server->createService(BLEUUID(String(kService)), 24);
+  liveQueue = xQueueCreate(1, sizeof(LivePacket));
+  if (!liveQueue) return false;
+  auto *live = service->createCharacteristic(
+    kLiveCharacteristic, BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_WRITE |
+      BLECharacteristic::PROPERTY_READ_AUTHEN | BLECharacteristic::PROPERTY_WRITE_AUTHEN);
+  live->setAccessPermissions(ESP_GATT_PERM_READ_ENC_MITM | ESP_GATT_PERM_WRITE_ENC_MITM);
+  static LiveStream liveCallbacks;
+  live->setCallbacks(&liveCallbacks);
   statusCharacteristic = service->createCharacteristic(
     kCharacteristic, BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_READ_ENC |
                        BLECharacteristic::PROPERTY_READ_AUTHEN);
@@ -270,6 +372,7 @@ bool initialize() {
 
 bool start() {
   if (!initialize()) return false;
+  resumeOnly = false;
   if (server->getConnectedCount()) return authenticated.load();
   pin.store(100000 + esp_random() % 900000);
   BLESecurity::setPassKey(true, pin.load());
@@ -338,6 +441,19 @@ void stop() {
 }
 
 void update(uint32_t now) {
+  static bool loaded = false;
+  if (!loaded) {
+    loaded = true;
+    Preferences storage;
+    if (storage.begin("codex-screen", true)) liveRemembered = storage.getBool("ble-live", false);
+  }
+  if (liveRemembered && !windowOpen.load() && (!server || !server->getConnectedCount())) {
+    if (start()) resumeOnly = true;
+  }
+  {
+    const std::lock_guard<std::mutex> lock(liveLock);
+    if (liveBuffer && now - lastLiveWrite > 15000) { resetLive(); liveResult = 3; }
+  }
   if (wifiArmed.load() && now - wifiStartedAt >= kWindowMs) wifiArmed.store(false);
   updateScan();
   if (!windowOpen.load()) return;
@@ -345,10 +461,48 @@ void update(uint32_t now) {
 }
 
 uint32_t passkey() { return pin.load(); }
-uint8_t state() { return authenticated.load() ? 2 : windowOpen.load() ? 1 : 0; }
+uint8_t state() { return authenticated.load() ? 2 : windowOpen.load() && !resumeOnly ? 1 : 0; }
 
 void report(bool screenOn, uint8_t brightness, bool clockReady) {
   const uint32_t value = uint32_t(screenOn) | (uint32_t(brightness) << 1) | (uint32_t(clockReady) << 8);
   if (info.exchange(value) != value) publish(value);
+}
+
+bool takeLive(LivePacket &packet) {
+  return liveQueue && xQueueReceive(liveQueue, &packet, 0) == pdTRUE;
+}
+
+void confirmLive(const char *revision) {
+  {
+    const std::lock_guard<std::mutex> lock(liveLock);
+    strlcpy(liveRevision, revision, sizeof(liveRevision));
+    liveResult = *revision ? 0 : 3;
+  }
+  if (*revision && !liveRemembered) {
+    Preferences storage;
+    if (storage.begin("codex-screen", false)) liveRemembered = storage.putBool("ble-live", true);
+  }
+}
+
+bool liveConnected() {
+  const std::lock_guard<std::mutex> lock(liveLock);
+  return authenticated.load() && lastLiveWrite && millis() - lastLiveWrite < 90000;
+}
+
+void reportLive(uint32_t selected, uint8_t view, bool screenOn, uint8_t brightness,
+                bool clockReady, uint8_t rotation, uint64_t rotationRevision, bool usb) {
+  const std::lock_guard<std::mutex> lock(liveLock);
+  snprintf(liveReport, sizeof(liveReport),
+    "{\"version\":1,\"model\":\"%s\",\"revision\":\"%s\",\"selected\":%lu,\"view\":%u,"
+    "\"screen\":\"%u,%u,%u,%u,%u,%llu\",\"result\":%u,\"received\":%lu,\"usb\":%s}",
+#if defined(AGENT_BOARD_ROUND_175) || defined(AGENT_BOARD_ROUND_175C)
+    "round",
+#else
+    "square",
+#endif
+    liveRevision, static_cast<unsigned long>(selected), unsigned(view), unsigned(screenOn),
+    unsigned(brightness), unsigned(clockReady), unsigned(state()), unsigned(rotation),
+    static_cast<unsigned long long>(rotationRevision), unsigned(liveResult),
+    static_cast<unsigned long>(liveOffset), usb ? "true" : "false");
 }
 }

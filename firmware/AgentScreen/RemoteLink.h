@@ -21,6 +21,7 @@ struct LinkStatus {
 
 bool begin();
 LinkStatus linkStatus();
+void printDiagnostics(Print &output);
 bool save(char *frame);
 void watchUsb(bool active);
 bool receive(Packet &packet);

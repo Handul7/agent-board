@@ -26,7 +26,13 @@ Open [the local dashboard](http://127.0.0.1:8787/#boards). The demo includes sam
 
 For operation on charger power, keep the Mac host online and connect the board to 2.4 GHz Wi-Fi. After setting up Tailscale on the host, run `python3 remote_setup.py tailscale`. Open the dashboard on that Mac and go to **Connection → Wi-Fi**. Keep the board plugged in by USB or, for Bluetooth setup, wake it and hold **BOOT** until **WI-FI SETUP** appears. Scan for networks in Chrome, or enter the network name and password. The [Mac mini and Tailscale guide](Mac-mini-setup.md) covers optional remote access. The app host service uses macOS LaunchAgents and Swift. Browsers on other devices can access a configured dashboard.
 
+For an always-on setup, run task collection, the dashboard and the relay on the same Mac. Register both boards against that host, then test them on charger power with the previous host's forwarding services stopped. The displays can sleep while Wi-Fi continues updating. See the [host migration checklist](Mac-mini-setup.md#노트북에서-상시-호스트로-옮기기).
+
 ## Display and controls
+
+For local operation without Wi-Fi, open the dashboard in Chrome on the Mac running Agent Board. Wake the board, hold BOOT to open pairing, then choose **Connection → Bluetooth → Start BLE task sync** and select your exact board model. Enter the board's code in the Mac pairing dialog if prompted. Keep the Chrome dashboard tab open and the Mac awake. The board receives task states, titles and settings over encrypted BLE and reports its touch selection and display state back to the dashboard. The updated firmware advertises again after a disconnect or power cycle. The open dashboard retries a lost connection. After reloading the page, Chrome versions that support restoring device access reconnect automatically. In other versions, click **Start BLE task sync** again. This mode requires the BLE task sync firmware.
+
+**Wi-Fi 없이 사용** · Mac Chrome 대시보드에서 **연결 → Bluetooth → BLE 작업 전송 시작**을 누르고 보드를 선택하세요. 처음에는 보드 화면을 깨우고 BOOT를 길게 눌러 페어링을 여세요. Mac이 요청하면 보드 화면의 코드를 입력하세요. 대시보드 탭과 Mac을 켜 둔 동안 작업 상태·제목·설정이 BLE로 전달됩니다. 보드에서 채팅을 바꾸면 대시보드에도 반영됩니다.
 
 The board shows **Ready**, **Working**, **Check**, and **Done**. A short press of **PWR** rotates the display 90° clockwise by default. The first press wakes a sleeping board. Board settings also expose a rotation preview and a physical-button mapping menu. Touch directions follow the display.
 

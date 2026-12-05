@@ -674,6 +674,9 @@ dd.seen { font-variant-numeric: tabular-nums; }
 }
 .screen-control .plain { min-height:36px; padding:6px 8px; }
 .screen-report { color:var(--muted); font-size:.8125rem; font-weight:700; }
+.ble-live-state { color: var(--accent); }
+.ble-diagnostics { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+.ble-diagnostics summary { cursor: pointer; font-size: .875rem; min-height: 32px; }
 .power-field { display:grid; align-items:center; grid-template-columns:minmax(0,1fr) minmax(0,1.1fr); gap:7px; font-size:.875rem; }
 .daily-hours { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; margin-top:10px; }
 .daily-hours label { display:grid; gap:4px; font-size:.875rem; }
