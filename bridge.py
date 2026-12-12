@@ -16,9 +16,11 @@ import sys
 import time
 
 import agent_hub
+import agent_sources
 
 
-DEFAULT_STATE_DIR = Path(__file__).resolve().parents[2] / "work" / "codex-agent-screen"
+# Matches install.STATE_DIR (install.py imports this module, so the path is repeated here).
+DEFAULT_STATE_DIR = Path.home() / "Library" / "Application Support" / "CodexAgentScreen" / "state"
 COMPLETE_SECONDS = 25
 ACTIVE_SECONDS = 2 * 60 * 60
 KEEPALIVE_SECONDS = 1.8
@@ -238,13 +240,13 @@ def roster_cards(db, chats, selected_badge=0, external=(), auto_priority=False, 
     native = list(dict.fromkeys(session for session, _ in chats)) if chats is not None else list(states)
     external_states = {"attention": ATTENTION, "working": WORKING, "failed": ATTENTION,
                        "complete": COMPLETE, "ready": READY}
-    states.update((session, external_states[state]) for session, _, state, _ in external)
-    ranked = [session for session, _, _, _ in external] + native
+    states.update((session, external_states[state]) for session, _, state, *_ in external)
+    ranked = [session for session, *_ in external] + native
     priority = {ATTENTION: 0, WORKING: 1, COMPLETE: 2, READY: 3}
     pending = {}
     if auto_priority:
         pending.update((session, at) for session, state, at in rows if state == ATTENTION)
-        pending.update((session, at) for session, _, state, at in external if state == "attention")
+        pending.update((session, at) for session, _, state, at, *_ in external if state == "attention")
     ranked.sort(key=lambda session: (0, pending[session]) if session in pending
                 else (1, priority[states.get(session, READY)]))
     known = dict(db.execute("SELECT session, badge FROM avatars"))
@@ -310,9 +312,9 @@ def encode_roster(cards, portraits=None, focus=0):
 
 
 def board_sources(db, cards, external):
-    outside = {session for session, *_ in external}
+    outside = {item[0]: item[4] if len(item) > 4 else "OpenClaw" for item in external}
     sessions = dict(db.execute("SELECT badge, session FROM avatars"))
-    return {badge: "OpenClaw" if sessions.get(badge) in outside else "Codex" for badge, _ in cards}
+    return {badge: outside.get(sessions.get(badge), "Codex") for badge, _ in cards}
 
 
 def board_overview(db, names, cards, rows, external_tasks):
@@ -543,8 +545,8 @@ def run(state_dir, device_serial, codex_root, board="square"):
                     chats = current_chats
                 last_index_read = now
             hub_enabled = agent_hub.enabled(state_dir)
-            snapshot = agent_hub.openclaw_snapshot(state_dir) if hub_enabled else {"tasks": []}
-            external = agent_hub.board_tasks(state_dir, snapshot)
+            snaps = agent_sources.snapshots(state_dir)
+            external = agent_sources.board_tasks(snaps)
             rows = live_state_rows(db)
             cards, focus = roster_cards(db, chats, selected, external, hub_enabled, rows)
             new_portraits = assign_portraits(cards, portraits)
@@ -606,10 +608,10 @@ def run(state_dir, device_serial, codex_root, board="square"):
                     ):
                         sent_pair = request["id"]
                     screen_report = read_screen(connection, display_power.device_report)
-                names = [*(chats or ()), *((session, title) for session, title, _, _ in external)]
+                names = [*(chats or ()), *((session, title) for session, title, *_ in external)]
                 wanted = card_titles(db, cards, names)
                 sources = board_sources(db, cards, external)
-                overview = board_overview(db, names, cards, rows, snapshot["tasks"])
+                overview = board_overview(db, names, cards, rows, agent_sources.tasks(snaps))
                 if mask is not None:
                     cached_titles = {key: value for key, value in cached_titles.items() if key in wanted}
                     if update_titles(connection, cards, wanted, cached_titles, mask, TITLE_RENDERER):

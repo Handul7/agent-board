@@ -1301,7 +1301,9 @@ async function refresh() {
     showSelectedBoard();
     const access = $("#access");
     access.hidden = !latest.adminOrigin;
-    if (latest.adminOrigin) access.textContent = boardPhrase`외부 콘솔 · ${latest.adminOrigin}`;
+    if (latest.adminOrigin) access.textContent = boardPhrase`외부 콘솔 · ${latest.adminOrigin}` +
+      (latest.adminAuth === "legacy" ? " · " + boardText("Access JWT 직접 검증 꺼짐") : "");
+    access.title = latest.adminAuth === "legacy" ? boardText("remote_setup.py cloudflare로 팀 이름과 AUD를 등록하세요.") : "";
     $("#checked").textContent = boardPhrase`갱신 ${seenAt(latest.now)}`;
   } catch (error) {
     hostUnavailable = true;

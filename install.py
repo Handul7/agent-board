@@ -133,7 +133,7 @@ def main():
             check=True,
         )
         os.replace(binary, INSTALL_DIR / binary.name)
-    for name in ("screen_layout.py", "button_mapping.py", "touch_mapping.py", "display_power.py", "agent_hub.py", "custom_art.py"):
+    for name in ("screen_layout.py", "button_mapping.py", "touch_mapping.py", "display_power.py", "agent_hub.py", "agent_sources.py", "custom_art.py"):
         write_atomic(INSTALL_DIR / name, SCRIPT.with_name(name).read_bytes())
     write_atomic(INSTALL_DIR / SCRIPT.name, SCRIPT.read_bytes())
     serial_package = Path(serial.__file__).resolve().parent

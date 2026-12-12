@@ -328,6 +328,8 @@ const boardEnglish = Object.freeze({
   "연결 확인 · 화면 {0} · 밝기 {1}%": "Connected · display {0} · brightness {1}%",
   "{0}의 레이아웃을 저장했어요. 보드의 적용 응답을 기다립니다.": "Saved the layout for {0}. Waiting for the board to apply it.",
   "외부 콘솔 · {0}": "Remote dashboard · {0}",
+  "Access JWT 직접 검증 꺼짐": "Access JWT not verified locally",
+  "remote_setup.py cloudflare로 팀 이름과 AUD를 등록하세요.": "Register the team name and AUD with remote_setup.py cloudflare.",
   "갱신 {0}": "Updated {0}",
   "응답 {0}": "Response {0}",
   "승인 대기": "Awaiting approval",

@@ -16,7 +16,9 @@ import threading
 import time
 from urllib.parse import urlsplit
 
+import access_jwt
 import agent_hub
+import agent_sources
 import bridge
 import button_mapping
 import connection_log
@@ -79,15 +81,15 @@ class State:
                 return cached[2:]
             chats = bridge.local_chats(self.codex_root, include_titles=True)
             hub_enabled = agent_hub.enabled(self.state_dir)
-            snapshot = agent_hub.openclaw_snapshot(self.state_dir) if hub_enabled else {"tasks": []}
-            external = agent_hub.board_tasks(self.state_dir, snapshot)
-            names = [*(chats or ()), *((session, title) for session, title, _, _ in external)]
+            snaps = agent_sources.snapshots(self.state_dir)
+            external = agent_sources.board_tasks(snaps)
+            names = [*(chats or ()), *((session, title) for session, title, *_ in external)]
             with closing(bridge.database(self.state_dir)) as db:
                 rows = bridge.live_state_rows(db)
                 cards, focus = bridge.roster_cards(db, chats, selected, external, hub_enabled, rows)
                 titles = bridge.card_titles(db, cards, names)
                 sources = bridge.board_sources(db, cards, external)
-                overview = bridge.board_overview(db, names, cards, rows, snapshot["tasks"])
+                overview = bridge.board_overview(db, names, cards, rows, agent_sources.tasks(snaps))
             previous = self.portraits.get(board)
             if previous is None:
                 try:
@@ -240,6 +242,7 @@ class State:
                 "host": "연결됨", "hostName": config.get("hostLabel") or os.uname().nodename,
                 "demo": self.demo,
                 "origin": urls, "adminOrigin": config.get("cloudflareOrigin") or config.get("adminOrigin", ""),
+                "adminAuth": cloudflare_mode(config),
                 "boards": boards, "now": time.time(), "timezone": display_power.timezone()[1],
                 "hub": self.hub(boards["square"]["cards"]),
             }
@@ -268,30 +271,22 @@ class State:
                   "state": states.get(active.get(session), "ready"), "time": updated.get(session, 0),
                   "url": links.get(session)}
                  for session in sessions]
-        openclaw = agent_hub.openclaw_snapshot(self.state_dir)
-        openclaw_registered = bool(agent_hub.registration(self.state_dir).get("cli"))
-        if not openclaw_registered:
-            openclaw = {"connection": "setup", "tasks": []}
-        tasks = [*codex, *(dict(task, source="OpenClaw") for task in openclaw["tasks"])]
+        snaps = agent_sources.snapshots(self.state_dir)
+        tasks = [*codex, *agent_sources.tasks(snaps)]
         tasks.sort(key=agent_hub.task_order)
         counts = {kind: sum(task["state"] == kind for task in tasks) for kind in ("attention", "working")}
         counts["complete"] = completed
         active_tasks = [task for task in tasks if task["state"] != "ready"]
         idle_codex = [task for task in codex if task["state"] == "ready"][:5]
-        idle_openclaw = {}
-        active_agents = {task["agent"] for task in active_tasks if task["source"] == "OpenClaw"}
+        idle_external = {}
+        active_agents = {(task["source"], task["agent"]) for task in active_tasks if task["source"] != "Codex"}
         for task in tasks:
-            if task["source"] == "OpenClaw" and task["state"] == "ready" and task["agent"] not in active_agents:
-                idle_openclaw.setdefault(task["agent"], task)
-        visible = [*active_tasks[:40], *idle_codex, *list(idle_openclaw.values())[:5]]
-        approval_total = len(agent_hub.APPROVAL_METHODS)
+            agent = task["source"], task["agent"]
+            if task["source"] != "Codex" and task["state"] == "ready" and agent not in active_agents:
+                idle_external.setdefault(agent, task)
+        visible = [*active_tasks[:40], *idle_codex, *list(idle_external.values())[:5]]
         return {"enabled": True, "tasks": visible, "counts": counts, "alerts": alerts, "unread": unread,
-                "sources": {"Codex": codex_connection, "OpenClaw": {
-                    "state": openclaw["connection"], "registered": openclaw_registered,
-                    "lastSignal": openclaw.get("seen", 0),
-                    "approvalChecks": openclaw.get("approvalChecks", approval_total if openclaw["connection"] == "connected" else None),
-                    "approvalTotal": approval_total,
-                }}}
+                "sources": {"Codex": codex_connection, **agent_sources.connections(self.state_dir, snaps)}}
 
     def usb_status(self, board):
         try:
@@ -491,20 +486,51 @@ class Admin(Handler):
         self.send_json(200, {kind: setting})
 
 
+ACCESS_KEYS = access_jwt.KeySet()
+
+
+def cloudflare_mode(config):
+    """"verified" checks the Access JWT here; "legacy" trusts cloudflared's check only."""
+    if not (config.get("cloudflareOrigin") and config.get("cloudflareUser")):
+        return None
+    try:
+        access_jwt.team_domain(config.get("cloudflareTeam"))
+        if access_jwt.valid_aud(config.get("cloudflareAud")):
+            return "verified"
+    except ValueError:
+        pass
+    return "legacy"
+
+
 class ExternalAdmin(Admin):
     allow_local_setup = False
 
+    def cloudflare_origin(self, config):
+        origin, user = config.get("cloudflareOrigin"), config.get("cloudflareUser")
+        mode = cloudflare_mode(config)
+        token = self.headers.get("Cf-Access-Jwt-Assertion")
+        if not mode or not token or self.headers.get("Host") != urlsplit(origin).netloc:
+            return None
+        if mode == "verified":
+            try:
+                access_jwt.verify(token, config["cloudflareTeam"], config["cloudflareAud"], user, ACCESS_KEYS)
+            except access_jwt.InvalidToken:
+                return None
+            return origin
+        # Legacy setups without team/aud rely on cloudflared (access.required) to validate
+        # the JWT. Tailscale Serve shares this listener and adds an identity header for
+        # user-owned devices, so those requests cannot reuse this path. Register the team
+        # and AUD (remote_setup.py cloudflare) to verify the signature here as well.
+        if self.headers.get("Tailscale-User-Login") is not None:
+            return None
+        if self.headers.get("Cf-Access-Authenticated-User-Email", "").casefold() == user.casefold():
+            return origin
+        return None
+
     def request_origin(self):
         config = self.server.state.config()
-        cloudflare_origin = config.get("cloudflareOrigin")
-        cloudflare_user = config.get("cloudflareUser")
-        # The dedicated cloudflared ingress validates this application's Access
-        # JWT before forwarding to this loopback-only listener.
-        if (cloudflare_origin and cloudflare_user and
-                self.headers.get("Host") == urlsplit(cloudflare_origin).netloc and
-                self.headers.get("Cf-Access-Jwt-Assertion") and
-                self.headers.get("Cf-Access-Authenticated-User-Email", "").casefold() == cloudflare_user.casefold()):
-            return cloudflare_origin
+        if self.headers.get("Cf-Access-Jwt-Assertion") is not None:
+            return self.cloudflare_origin(config)
         user = config.get("adminUser")
         origin = config.get("adminOrigin")
         if user and origin and self.headers.get("Tailscale-User-Login", "").casefold() == user.casefold():
@@ -590,7 +616,7 @@ def main():
     options = parser.parse_args()
     state = State(options.state_dir, options.codex_root, options.demo)
     stop = threading.Event()
-    integration = threading.Thread(target=agent_hub.monitor, args=(state.state_dir, bridge.database, stop), daemon=True)
+    integration = threading.Thread(target=agent_sources.monitor, args=(state.state_dir, bridge.database, stop), daemon=True)
     with (Server(options.admin_port, Admin, state) as admin,
           Server(options.device_port, Device, state) as device,
           Server(options.serve_port, ExternalAdmin, state) as external):

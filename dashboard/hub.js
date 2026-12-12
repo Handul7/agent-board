@@ -85,7 +85,8 @@
   function row(entry, alert = false, inGroup = false) {
     const state = alert ? entry.kind : entry.state;
     const item = element("li", "agent-row" + (alert && !entry.seen ? " unread" : ""));
-    const icon = element("span", "agent-avatar " + (entry.source === "OpenClaw" ? "claw" : ""));
+    const external = entry.source && entry.source !== "Codex";
+    const icon = element("span", "agent-avatar " + (entry.source === "OpenClaw" ? "claw" : external ? "external" : ""));
     if (!alert && avatars.has(entry.agent)) {
       const frame = element("span", "agent-avatar-frame");
       const image = element("img");
@@ -93,7 +94,7 @@
       image.alt = "";
       frame.append(image);
       icon.append(frame);
-    } else icon.textContent = entry.source === "OpenClaw" ? "O" : "C";
+    } else icon.textContent = (entry.source || "Codex").charAt(0).toUpperCase();
     icon.setAttribute("aria-hidden", "true");
     const details = element("div", "agent-details");
     const waiting = !alert && state === "attention" && entry.time > 0;
@@ -143,21 +144,25 @@
     return card;
   }
 
-  function renderSources({Codex, OpenClaw}) {
-    const codexTime = formatTime(Codex.lastSignal);
-    const openClawTime = formatTime(OpenClaw.lastSignal);
-    get("agent-sources").replaceChildren(
-      sourceCard("Codex", Codex.state, [
-        [boardText("이벤트 훅"), boardPhrase`${Codex.registered} / ${Codex.total} 등록`],
-        [boardText("채팅 목록"), Codex.chatsAvailable ? boardText("읽기 확인") : boardText("읽기 대기")],
-        [boardText("마지막 작업 신호"), codexTime ? [codexTime, codexSignals[Codex.event]].filter(Boolean).join(" · ") : boardText("수신 기록 없음")]
-      ]),
-      sourceCard("OpenClaw", OpenClaw.state, [
-        [boardText("게이트웨이"), OpenClaw.registered ? boardText("로컬 연결 설정됨") : boardText("설정 대기")],
-        [boardText("승인 목록 조회"), OpenClaw.approvalChecks == null ? boardText("응답 대기") : boardPhrase`${OpenClaw.approvalChecks} / ${OpenClaw.approvalTotal} 확인`],
-        [boardText("마지막 응답"), openClawTime || boardText("응답 기록 없음")]
-      ])
-    );
+  function sourceDetails(name, source) {
+    const lastSignal = formatTime(source.lastSignal);
+    if (name === "Codex") return [
+      [boardText("이벤트 훅"), boardPhrase`${source.registered} / ${source.total} 등록`],
+      [boardText("채팅 목록"), source.chatsAvailable ? boardText("읽기 확인") : boardText("읽기 대기")],
+      [boardText("마지막 작업 신호"), lastSignal ? [lastSignal, codexSignals[source.event]].filter(Boolean).join(" · ") : boardText("수신 기록 없음")]
+    ];
+    const details = [[boardText("게이트웨이"), source.registered ? boardText("로컬 연결 설정됨") : boardText("설정 대기")]];
+    if (source.approvalTotal) details.push([boardText("승인 목록 조회"), source.approvalChecks == null
+      ? boardText("응답 대기") : boardPhrase`${source.approvalChecks} / ${source.approvalTotal} 확인`]);
+    details.push([boardText("마지막 응답"), lastSignal || boardText("응답 기록 없음")]);
+    return details;
+  }
+
+  function renderSources(sources) {
+    // Codex first, then every connected adapter in the order the host reports them.
+    const names = ["Codex", ...Object.keys(sources).filter(name => name !== "Codex")];
+    get("agent-sources").replaceChildren(...names.filter(name => typeof sources[name] === "object")
+      .map(name => sourceCard(name, sources[name].state, sourceDetails(name, sources[name]))));
   }
 
   function renderContent() {

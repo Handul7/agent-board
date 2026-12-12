@@ -38,7 +38,7 @@
 - 기본 캐릭터 7종의 투명 PNG와 교체 절차는 [이미지 가이드](docs/portraits.md#한국어)에서 확인하세요. 보드의 기본 애니메이션 프레임은 `firmware/AgentScreen/MotionFrames.h`에 포함되어 있습니다.
 - 웹에서 보드의 **화면 배치**를 열고 요소를 끌거나 슬라이더로 조정합니다. **배치 전송**을 누르면 해당 보드의 배치가 저장되고, 보드가 받은 뒤 **보드 적용 확인**이 표시됩니다. 연결이 끊긴 동안 저장하면 다시 연결될 때 전달됩니다.
 - **물리 버튼**에서 GPIO18과 BOOT의 짧게·길게, PWR의 짧게 누르기에 동작을 배정하고 **버튼 전송**을 누릅니다. 새 펌웨어에서는 전체 현황과 최근 알림도 고를 수 있습니다. GPIO18이 있는 사각형에서는 초기 배정으로 다음 채팅과 Wi-Fi 설정을 열고, BOOT는 이전 채팅과 연결 상태를 엽니다. 두 모델에서 PWR을 짧게 누르면 화면 방향이 90°씩 바뀝니다. 기동 시 BOOT는 업로드 모드로 들어갑니다.
-- 최초 등록을 마친 사각형에서 **Wi-Fi 설정 화면**을 엽니다. 기본 배정은 GPIO18을 약 1.4초 누르는 동작입니다. 휴대폰을 보드에 표시된 `CodexBoard-…` Wi-Fi에 연결하고 화면에 뜬 암호를 입력합니다. 휴대폰 브라우저에서 `http://192.168.4.1/`을 열어 새 2.4GHz Wi-Fi를 입력합니다. 로그인 페이지를 요구하는 공용 네트워크에서는 핫스팟 등 일반 Wi-Fi를 사용합니다.
+- 최초 등록을 마친 사각형에서 **Wi-Fi 설정 화면**을 엽니다. 기본 배정은 GPIO18을 약 1.4초 누르는 동작입니다. 휴대폰을 보드에 표시된 `AgentBoard-…` Wi-Fi에 연결하고 화면에 뜬 암호를 입력합니다. 휴대폰 브라우저에서 `http://192.168.4.1/`을 열어 새 2.4GHz Wi-Fi를 입력합니다. 로그인 페이지를 요구하는 공용 네트워크에서는 핫스팟 등 일반 Wi-Fi를 사용합니다.
 - Funnel 쪽은 보드별 토큰으로 데이터를 받아가는 엔드포인트입니다. 콘솔은 별도 Serve 주소에서 Tailscale 사용자 신원을 확인합니다. [Tailscale Serve 문서](https://tailscale.com/docs/features/tailscale-serve) · [Funnel 문서](https://tailscale.com/docs/features/tailscale-funnel)
 ## 에이전트 현황과 알림
 
@@ -60,4 +60,24 @@ Cloudflare Access의 Self-hosted 애플리케이션에 대시보드 도메인을
 
 Cloudflare Tunnel의 해당 호스트를 Mac의 `http://127.0.0.1:8789`로 연결합니다. 호스트 헤더를 대시보드 도메인으로 지정하고, `originRequest.access`의 `required`를 `true`로 설정합니다. `teamName`과 `audTag`는 이 Access 애플리케이션의 값이어야 합니다. 커넥터가 Access JWT를 검증한 요청을 대시보드로 전달합니다.
 
-Mac의 로컬 `state/remote.json`에 `cloudflareOrigin`을 대시보드의 HTTPS 주소로, `cloudflareUser`를 허용한 이메일로 설정합니다. 연결 토큰은 저장소 밖의 권한 제한 파일에 보관하고, `cloudflared tunnel run --token-file …`로 실행합니다. 호스트 Mac과 커넥터가 켜져 있는 동안 외부에서 같은 작업 상태와 보드 설정에 접근할 수 있습니다. USB·BLE 연결 설정은 보드 가까이에 있는 Mac의 로컬 대시보드에서 진행합니다.
+대시보드에서도 JWT 서명을 직접 검증하도록 Mac에서 다음을 실행합니다. 팀 이름은 Zero Trust 대시보드의 팀 도메인(`<팀>.cloudflareaccess.com`) 앞부분이고, AUD는 Access 애플리케이션의 **Application Audience (AUD) Tag**입니다.
+
+```sh
+python3 remote_setup.py cloudflare --team <팀 이름> --aud <AUD 태그> --origin https://<대시보드 도메인> --user <허용한 이메일>
+```
+
+이 명령은 `state/remote.json`의 `cloudflareTeam`, `cloudflareAud`, `cloudflareOrigin`, `cloudflareUser`를 채웁니다. 이후 대시보드는 서명, AUD, 발급자, 만료 시각, 이메일을 모두 확인한 요청만 받습니다. 팀 이름과 AUD가 없는 이전 설정은 cloudflared의 검증에만 의존하므로 대시보드 하단에 **Access JWT 직접 검증 꺼짐**이 표시됩니다. 연결 토큰은 저장소 밖의 권한 제한 파일에 보관하고, `cloudflared tunnel run --token-file …`로 실행합니다. 호스트 Mac과 커넥터가 켜져 있는 동안 외부에서 같은 작업 상태와 보드 설정에 접근할 수 있습니다. USB·BLE 연결 설정은 보드 가까이에 있는 Mac의 로컬 대시보드에서 진행합니다.
+
+## 보드 토큰 새로 발급
+
+보드는 Funnel 주소에 접속할 때 보드별 토큰을 씁니다. 토큰을 바꾸려면 보드를 USB로 연결하고 실행합니다. 보드가 새 토큰을 저장한 뒤에만 Mac의 토큰이 바뀌고, Wi-Fi 설정은 유지됩니다.
+
+```sh
+python3 remote_setup.py rotate-token square   # 원형은 round
+```
+
+보드를 잃어버렸다면 `--revoke`를 붙여 Mac의 토큰만 바꿉니다. 이전 토큰은 바로 거부되고, 그 보드는 Wi-Fi 등록(`pair-square`/`pair-round`)을 다시 해야 연결됩니다. 새 토큰을 받으려면 이 변경이 들어간 펌웨어가 필요합니다.
+
+## 에이전트 연동 추가
+
+OpenClaw 외의 도구(Hermes, Orca 등)는 [`agent_sources.py`](agent_sources.py)에 어댑터를 추가해 연결합니다. 방법은 [연동 가이드](docs/integrations.md)를 참고하세요.

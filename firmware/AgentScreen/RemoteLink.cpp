@@ -272,6 +272,18 @@ bool save(char *frame) {
     if (!decode(frame + 4, next.url, sizeof(next.url))) return false;
     return valid(next) && values.putBytes("wifi", &next, sizeof(next)) == sizeof(next);
   }
+  if (strncmp(frame, "TOKEN,", 6) == 0) {
+    // Replace a rotated host token without exporting or replacing saved Wi-Fi credentials.
+    Settings next{};
+    if (values.getBytes("wifi", &next, sizeof(next)) != sizeof(next)) return false;
+    next.ssid[sizeof(next.ssid) - 1] = '\0';
+    next.password[sizeof(next.password) - 1] = '\0';
+    next.url[sizeof(next.url) - 1] = '\0';
+    const char *token = frame + 6;
+    if (strlen(token) != 64 || !isHex(token, 64)) return false;
+    strlcpy(next.token, token, sizeof(next.token));
+    return valid(next) && values.putBytes("wifi", &next, sizeof(next)) == sizeof(next);
+  }
   char *fields[4] = {frame};
   for (size_t i = 1; i < 4; ++i) {
     char *separator = strchr(fields[i - 1], ',');
@@ -363,7 +375,7 @@ void reportView(BoardView view) { currentView.store(view); }
 
 bool startPortal() {
   if (!incoming) return false;
-  snprintf(accessName, sizeof(accessName), "CodexBoard-%04X", static_cast<unsigned>(esp_random() & 0xFFFF));
+  snprintf(accessName, sizeof(accessName), "AgentBoard-%04X", static_cast<unsigned>(esp_random() & 0xFFFF));
   snprintf(accessPassword, sizeof(accessPassword), "%08X", static_cast<unsigned>(esp_random()));
   provisioning.store(true);
   if (!WiFi.mode(WIFI_AP_STA) || !WiFi.softAP(accessName, accessPassword)) {
