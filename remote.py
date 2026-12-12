@@ -16,12 +16,15 @@ import threading
 import time
 from urllib.parse import urlsplit
 
+import access_jwt
 import agent_hub
+import agent_sources
 import bridge
 import button_mapping
 import connection_log
 import custom_art
 import display_power
+import firmware_update
 import screen_layout
 import touch_mapping
 import wifi_setup
@@ -79,15 +82,15 @@ class State:
                 return cached[2:]
             chats = bridge.local_chats(self.codex_root, include_titles=True)
             hub_enabled = agent_hub.enabled(self.state_dir)
-            snapshot = agent_hub.openclaw_snapshot(self.state_dir) if hub_enabled else {"tasks": []}
-            external = agent_hub.board_tasks(self.state_dir, snapshot)
-            names = [*(chats or ()), *((session, title) for session, title, _, _ in external)]
+            snaps = agent_sources.snapshots(self.state_dir)
+            external = agent_sources.board_tasks(snaps)
+            names = [*(chats or ()), *((session, title) for session, title, *_ in external)]
             with closing(bridge.database(self.state_dir)) as db:
                 rows = bridge.live_state_rows(db)
                 cards, focus = bridge.roster_cards(db, chats, selected, external, hub_enabled, rows)
                 titles = bridge.card_titles(db, cards, names)
                 sources = bridge.board_sources(db, cards, external)
-                overview = bridge.board_overview(db, names, cards, rows, snapshot["tasks"])
+                overview = bridge.board_overview(db, names, cards, rows, agent_sources.tasks(snaps))
             previous = self.portraits.get(board)
             if previous is None:
                 try:
@@ -229,6 +232,8 @@ class State:
                     "viewVersion": active.get("viewVersion", 0) if recent or usb_recent else 0,
                     "overview": overview if recent or usb_recent else None,
                     "art": art,
+                    "firmware": firmware_update.status(self.state_dir, board, wifi),
+                    "artUndo": sorted(custom_art.history(self.state_dir, board)),
                     "artApplied": bool(active.get("displayVersion", 0) >= 4 and
                                        (wifi_applied or usb_active) and active.get("art") == art),
                     "cards": cards or ([{
@@ -240,6 +245,7 @@ class State:
                 "host": "연결됨", "hostName": config.get("hostLabel") or os.uname().nodename,
                 "demo": self.demo,
                 "origin": urls, "adminOrigin": config.get("cloudflareOrigin") or config.get("adminOrigin", ""),
+                "adminAuth": cloudflare_mode(config),
                 "boards": boards, "now": time.time(), "timezone": display_power.timezone()[1],
                 "hub": self.hub(boards["square"]["cards"]),
             }
@@ -268,30 +274,22 @@ class State:
                   "state": states.get(active.get(session), "ready"), "time": updated.get(session, 0),
                   "url": links.get(session)}
                  for session in sessions]
-        openclaw = agent_hub.openclaw_snapshot(self.state_dir)
-        openclaw_registered = bool(agent_hub.registration(self.state_dir).get("cli"))
-        if not openclaw_registered:
-            openclaw = {"connection": "setup", "tasks": []}
-        tasks = [*codex, *(dict(task, source="OpenClaw") for task in openclaw["tasks"])]
+        snaps = agent_sources.snapshots(self.state_dir)
+        tasks = [*codex, *agent_sources.tasks(snaps)]
         tasks.sort(key=agent_hub.task_order)
         counts = {kind: sum(task["state"] == kind for task in tasks) for kind in ("attention", "working")}
         counts["complete"] = completed
         active_tasks = [task for task in tasks if task["state"] != "ready"]
         idle_codex = [task for task in codex if task["state"] == "ready"][:5]
-        idle_openclaw = {}
-        active_agents = {task["agent"] for task in active_tasks if task["source"] == "OpenClaw"}
+        idle_external = {}
+        active_agents = {(task["source"], task["agent"]) for task in active_tasks if task["source"] != "Codex"}
         for task in tasks:
-            if task["source"] == "OpenClaw" and task["state"] == "ready" and task["agent"] not in active_agents:
-                idle_openclaw.setdefault(task["agent"], task)
-        visible = [*active_tasks[:40], *idle_codex, *list(idle_openclaw.values())[:5]]
-        approval_total = len(agent_hub.APPROVAL_METHODS)
+            agent = task["source"], task["agent"]
+            if task["source"] != "Codex" and task["state"] == "ready" and agent not in active_agents:
+                idle_external.setdefault(agent, task)
+        visible = [*active_tasks[:40], *idle_codex, *list(idle_external.values())[:5]]
         return {"enabled": True, "tasks": visible, "counts": counts, "alerts": alerts, "unread": unread,
-                "sources": {"Codex": codex_connection, "OpenClaw": {
-                    "state": openclaw["connection"], "registered": openclaw_registered,
-                    "lastSignal": openclaw.get("seen", 0),
-                    "approvalChecks": openclaw.get("approvalChecks", approval_total if openclaw["connection"] == "connected" else None),
-                    "approvalTotal": approval_total,
-                }}}
+                "sources": {"Codex": codex_connection, **agent_sources.connections(self.state_dir, snaps)}}
 
     def usb_status(self, board):
         try:
@@ -311,13 +309,14 @@ class State:
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, port, handler, state):
+    def __init__(self, port, handler, state, idle_seconds=6):
         super().__init__(("127.0.0.1", port), handler)
         self.state = state
+        self.idle_seconds = idle_seconds
 
     def get_request(self):
         connection, address = super().get_request()
-        connection.settimeout(6)
+        connection.settimeout(self.idle_seconds)
         return connection, address
 
 
@@ -367,11 +366,39 @@ class Admin(Handler):
         else:
             self.send(404)
 
+    def upload_firmware(self, board):
+        state = self.server.state
+        if state.demo:
+            self.send_json(403, {"error": "예시 화면에서는 펌웨어를 보낼 수 없어요."})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = 0
+        limit = firmware_update.SLOT_BYTES[board]
+        if self.headers.get_content_type() != "application/octet-stream" or not 0 < length <= limit:
+            self.send_json(400, {"error": "보드용 펌웨어 파일(AgentScreen.ino.bin)을 선택해 주세요."})
+            return
+        image = self.rfile.read(length)
+        try:
+            info = firmware_update.stage_bytes(state.state_dir, board, image)
+        except ValueError as error:
+            self.send_json(400, {"error": str(error)})
+            return
+        except OSError:
+            self.send_json(503, {"error": "펌웨어를 저장하지 못했어요."})
+            return
+        self.send_json(200, {"firmware": {"staged": info["md5"][:8], "size": info["size"]}})
+
     def do_POST(self):
-        match = re.fullmatch(r"/api/(layout|buttons|touch|power|portrait|rotation|screen|pairing|wifi|wifi-bluetooth|wifi-scan|ble-live)/(square|round)", self.path)
+        match = re.fullmatch(r"/api/(layout|buttons|touch|power|portrait|rotation|screen|pairing|wifi|wifi-bluetooth|wifi-scan|ble-live|firmware-clear)/(square|round)", self.path)
         origin = self.request_origin()
         if not origin or self.headers.get("Origin") != origin:
             self.send(403)
+            return
+        upload = re.fullmatch(r"/api/firmware/(square|round)", self.path)
+        if upload:
+            self.upload_firmware(upload[1])
             return
         if not match and self.path not in ("/api/alerts/read", "/api/hub-mode"):
             self.send(404)
@@ -396,6 +423,12 @@ class Admin(Handler):
                 self.send_json(200, setting)
                 return
             kind, board = match.groups()
+            if kind == "firmware-clear":
+                if setting != {}:
+                    raise ValueError("보드만 선택해 주세요.")
+                firmware_update.clear(state.state_dir, board)
+                self.send_json(200, {"firmware": None})
+                return
             if kind == "ble-live":
                 if not self.allow_local_setup or state.demo:
                     self.send_json(403, {"error": "이 Mac의 Chrome에서 BLE 작업 전송을 사용하세요."})
@@ -491,20 +524,51 @@ class Admin(Handler):
         self.send_json(200, {kind: setting})
 
 
+ACCESS_KEYS = access_jwt.KeySet()
+
+
+def cloudflare_mode(config):
+    """"verified" checks the Access JWT here; "legacy" trusts cloudflared's check only."""
+    if not (config.get("cloudflareOrigin") and config.get("cloudflareUser")):
+        return None
+    try:
+        access_jwt.team_domain(config.get("cloudflareTeam"))
+        if access_jwt.valid_aud(config.get("cloudflareAud")):
+            return "verified"
+    except ValueError:
+        pass
+    return "legacy"
+
+
 class ExternalAdmin(Admin):
     allow_local_setup = False
 
+    def cloudflare_origin(self, config):
+        origin, user = config.get("cloudflareOrigin"), config.get("cloudflareUser")
+        mode = cloudflare_mode(config)
+        token = self.headers.get("Cf-Access-Jwt-Assertion")
+        if not mode or not token or self.headers.get("Host") != urlsplit(origin).netloc:
+            return None
+        if mode == "verified":
+            try:
+                access_jwt.verify(token, config["cloudflareTeam"], config["cloudflareAud"], user, ACCESS_KEYS)
+            except access_jwt.InvalidToken:
+                return None
+            return origin
+        # Legacy setups without team/aud rely on cloudflared (access.required) to validate
+        # the JWT. Tailscale Serve shares this listener and adds an identity header for
+        # user-owned devices, so those requests cannot reuse this path. Register the team
+        # and AUD (remote_setup.py cloudflare) to verify the signature here as well.
+        if self.headers.get("Tailscale-User-Login") is not None:
+            return None
+        if self.headers.get("Cf-Access-Authenticated-User-Email", "").casefold() == user.casefold():
+            return origin
+        return None
+
     def request_origin(self):
         config = self.server.state.config()
-        cloudflare_origin = config.get("cloudflareOrigin")
-        cloudflare_user = config.get("cloudflareUser")
-        # The dedicated cloudflared ingress validates this application's Access
-        # JWT before forwarding to this loopback-only listener.
-        if (cloudflare_origin and cloudflare_user and
-                self.headers.get("Host") == urlsplit(cloudflare_origin).netloc and
-                self.headers.get("Cf-Access-Jwt-Assertion") and
-                self.headers.get("Cf-Access-Authenticated-User-Email", "").casefold() == cloudflare_user.casefold()):
-            return cloudflare_origin
+        if self.headers.get("Cf-Access-Jwt-Assertion") is not None:
+            return self.cloudflare_origin(config)
         user = config.get("adminUser")
         origin = config.get("adminOrigin")
         if user and origin and self.headers.get("Tailscale-User-Login", "").casefold() == user.casefold():
@@ -512,8 +576,11 @@ class ExternalAdmin(Admin):
 
 
 class Device(Handler):
+    # Keep-alive lets a board reuse one TLS session instead of a handshake per poll.
+    protocol_version = "HTTP/1.1"
+
     def do_GET(self):
-        match = re.fullmatch(r"/v1/board/(square|round)", self.path)
+        match = re.fullmatch(r"/v1/board/(square|round)(/firmware)?", self.path)
         if not match:
             self.send(404)
             return
@@ -525,6 +592,14 @@ class Device(Handler):
             supplied.encode(), ("Bearer " + key).encode()
         ):
             self.send(401)
+            return
+        if match[2]:
+            try:
+                image = firmware_update.path(state.state_dir, board).read_bytes()
+            except OSError:
+                self.send(404)
+                return
+            self.send(200, image, "application/octet-stream")
             return
         try:
             selected = int(self.headers.get("X-Board-Selected", "0"))
@@ -547,6 +622,9 @@ class Device(Handler):
         screen = display_power.device_report(self.headers.get("X-Board-Display", ""))
         supports_display = bool(screen)
         display_version = {"2": 2, "3": 3, "4": 4}.get(self.headers.get("X-Board-Display-Version"), 1) if supports_display else 0
+        reported_firmware = self.headers.get("X-Board-Firmware")
+        if reported_firmware is not None and not firmware_update.REPORT.fullmatch(reported_firmware):
+            reported_firmware = None
         try:
             with state.lock:
                 display_power.sync_rotation(state.state_dir, board, screen)
@@ -569,14 +647,20 @@ class Device(Handler):
                     "art": custom_art.load(state.state_dir, board) if display_version >= 4 else None,
                     "screen": screen,
                     "link": connection_log.decode_link(self.headers.get("X-Board-Link")),
+                    "firmware": reported_firmware,
+                    "build": firmware_update.decode_build(self.headers.get("X-Board-Build")),
+                    "net": firmware_update.decode_net(self.headers.get("X-Board-Net")),
                     "view": view,
                     "viewVersion": view_version,
                 }
         except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError):
             self.send(503)
             return
-        self.send(304 if applied == revision else 200, b"" if applied == revision else packet,
-                  headers=(("ETag", revision),))
+        headers = [("ETag", revision)]
+        update = firmware_update.offer(state.state_dir, board, reported_firmware)
+        if update:
+            headers.append(("X-Firmware", update))
+        self.send(304 if applied == revision else 200, b"" if applied == revision else packet, headers=headers)
 
 
 def main():
@@ -590,9 +674,11 @@ def main():
     options = parser.parse_args()
     state = State(options.state_dir, options.codex_root, options.demo)
     stop = threading.Event()
-    integration = threading.Thread(target=agent_hub.monitor, args=(state.state_dir, bridge.database, stop), daemon=True)
+    integration = threading.Thread(target=agent_sources.monitor, args=(state.state_dir, bridge.database, stop), daemon=True)
     with (Server(options.admin_port, Admin, state) as admin,
-          Server(options.device_port, Device, state) as device,
+          # Boards poll every 3.5 s over a kept-alive connection through Tailscale Funnel.
+          # Closing idle connections only well after that avoids racing the proxy's reuse.
+          Server(options.device_port, Device, state, idle_seconds=65) as device,
           Server(options.serve_port, ExternalAdmin, state) as external):
         workers = [threading.Thread(target=service.serve_forever, daemon=True) for service in (device, external)]
         for thread in workers:

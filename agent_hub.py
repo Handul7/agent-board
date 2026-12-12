@@ -14,8 +14,9 @@ import screen_layout
 
 
 GATEWAY = "ws://127.0.0.1:18789"
-POLL_SECONDS = 5
-FRESH_SECONDS = 25
+# Sources poll every 5 s while busy and every 20 s while idle (agent_sources.py).
+# A snapshot stays fresh across one idle interval plus slow gateway calls.
+FRESH_SECONDS = 45
 RECENT_RESULT_SECONDS = 35
 ALERT_RETENTION_SECONDS = 30 * 86400
 ALERT_MAX_ROWS = 500
@@ -240,26 +241,3 @@ def sync_openclaw(state_dir, cli, open_db):
         "seen": now, "activation": previous.get("activation") or start, "tasks": tasks,
         "approvalChecks": len(approvals),
     })
-
-
-def monitor(state_dir, open_db, stop):
-    while not stop.is_set():
-        cli = registration(state_dir).get("cli")
-        if enabled(state_dir) and isinstance(cli, str) and Path(cli).is_absolute():
-            try:
-                sync_openclaw(state_dir, cli, open_db)
-            except (GatewayUnavailable, OSError, sqlite3.Error):
-                # A short reconnect gap retains the last confirmed snapshot with its timestamp.
-                pass
-        stop.wait(POLL_SECONDS)
-
-
-def board_tasks(state_dir, snapshot=None):
-    if not enabled(state_dir):
-        return []
-    tasks = sorted((openclaw_snapshot(state_dir) if snapshot is None else snapshot)["tasks"], key=task_order)
-    by_agent = {}
-    for task in tasks:
-        by_agent.setdefault(task["agent"], task)
-    return [(key("openclaw-board", agent), f'OpenClaw · {task["title"]}', task["state"], task["time"])
-            for agent, task in list(by_agent.items())[:2]]

@@ -92,6 +92,14 @@ function statusOf(data) {
   return data.lastSeen || data.lastMethod ? [boardText("오프라인"), "offline"] : [boardText("연결 대기"), "waiting"];
 }
 
+function uptimeLabel(seconds) {
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return boardPhrase`${minutes}분`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return boardPhrase`${hours}시간 ${minutes % 60}분`;
+  return boardPhrase`${Math.floor(hours / 24)}일 ${hours % 24}시간`;
+}
+
 class BoardView {
   constructor(id, config) {
     this.id = id;
@@ -124,6 +132,10 @@ class BoardView {
     $(".setup-wifi", this.root).addEventListener("click", () => this.openSettings("wifi", true));
     $(".setup-ble", this.root).addEventListener("click", () => this.openSettings("ble", true));
     $(".copy-summary", this.root).addEventListener("click", () => this.copySummary());
+    this.firmwareFile = $(".firmware-file", this.root);
+    this.firmwareFile.addEventListener("change", () => { this.firmwareMessage = ""; this.paintFirmware(); });
+    $(".firmware-send", this.root).addEventListener("click", () => this.sendFirmware());
+    $(".firmware-clear", this.root).addEventListener("click", () => this.clearFirmware());
     $(".edit-gestures", this.root).addEventListener("click", () => this.openSettings("touch", true));
     $(".try-gestures", this.root).addEventListener("click", () => {
       this.resetPreviewInput();
@@ -153,6 +165,7 @@ class BoardView {
     this.artFile = $(".art-file", this.root);
     this.artSave = $(".art-save", this.root);
     this.artReset = $(".art-reset", this.root);
+    this.artUndo = $(".art-undo", this.root);
     this.artCanvas = $(".art-preview", this.root);
     for (const actor of BoardMotion.actors) this.artSlot.add(new Option(actor.toUpperCase(), actor));
     this.artSlot.addEventListener("change", () => {
@@ -164,6 +177,7 @@ class BoardView {
     this.artFile.addEventListener("change", () => this.previewPortrait());
     this.artSave.addEventListener("click", () => this.savePortrait(this.artDraft?.pixels));
     this.artReset.addEventListener("click", () => this.savePortrait(null));
+    this.artUndo.addEventListener("click", () => this.savePortrait(null, true));
     this.rotationField = $(".rotation-angle", this.root);
     this.rotationSave = $(".rotation-save", this.root);
     this.rotationField.addEventListener("change", () => this.paint());
@@ -498,6 +512,29 @@ class BoardView {
     $(".signal", this.root).textContent = Number.isFinite(data.rssi) ? `${data.rssi} dBm` : "";
     $(".method", this.root).textContent = methodLabel(data.method) || (data.lastMethod ? methodLabel(data.lastMethod) + boardText(" · 마지막") : boardText("미연결"));
     $(".seen", this.root).textContent = lastResponse(data.lastSeen);
+    const firmware = data.firmware || {};
+    const restarts = {power:"전원 켜짐", software:"설정 또는 업데이트 후 재시작", crash:"오류로 재시작",
+      watchdog:"응답 없음으로 재시작", brownout:"전압 부족으로 재시작", other:"기타"};
+    $(".restart-fact", this.root).hidden = !firmware.restart;
+    $(".restart", this.root).textContent = firmware.restart ? boardText(restarts[firmware.restart]) : "";
+    const net = firmware.net;
+    const facts = {
+      build: firmware.build,
+      uptime: net ? uptimeLabel(net.uptime) : "",
+      reuse: net ? boardPhrase`요청 ${net.polls}회 · 새 연결 ${net.handshakes}회` : "",
+      drops: firmware.wifiDrops == null ? "" : boardPhrase`${firmware.wifiDrops}회 · ${firmware.requestFailures}회`
+        + (firmware.lastError ? ` (${boardText("마지막 오류")} ${firmware.lastError})` : ""),
+    };
+    for (const [key, value] of Object.entries(facts)) {
+      $(`.${key}-fact`, this.root).hidden = !value;
+      $(`.${key}`, this.root).textContent = value || "";
+    }
+    this.paintFirmware();
+    $(".firmware-fact", this.root).hidden = !firmware.staged;
+    $(".firmware", this.root).textContent = !firmware.staged ? ""
+      : firmware.installed ? boardPhrase`${firmware.staged} 설치됨`
+      : firmware.supported ? boardPhrase`${firmware.staged} 전송 중`
+      : boardPhrase`${firmware.staged} 대기 · Wi-Fi 연결과 새 펌웨어 필요`;
     const dirty = !exact(this.draft,this.saved);
     const applied = $(".applied", this.root);
     applied.dataset.state = dirty || (data.saved && !data.applied) ? "pending" : data.applied ? "applied" : "";
@@ -536,12 +573,75 @@ class BoardView {
     $(".setup-wifi", setup).hidden = demo || this.data.lastMethod === "ble";
     $(".setup-ble", setup).hidden = demo;
   }
+  paintFirmware() {
+    const firmware = this.data?.firmware || {};
+    const file = this.firmwareFile.files[0];
+    const live = latest && !latest.demo;
+    $(".firmware-upload", this.root).hidden = !live;
+    $(".firmware-send", this.root).disabled = !live || this.firmwareBusy || !file;
+    $(".firmware-clear", this.root).disabled = !live || this.firmwareBusy || !firmware.staged;
+    this.firmwareFile.disabled = this.firmwareBusy;
+    $(".firmware-state", this.root).textContent = this.firmwareMessage
+      || (this.firmwareBusy ? boardText("펌웨어를 올리고 있어요.")
+      : file ? boardPhrase`${file.name} · ${Math.round(file.size / 1024).toLocaleString()} KB`
+      : firmware.staged && !firmware.installed
+        ? boardText("보드가 Wi-Fi로 다음 응답할 때 설치하고 재시작해요. 전원을 연결해 두세요.")
+      : boardText("arduino-cli로 빌드한 AgentScreen.ino.bin을 고르세요. 이 보드 모델용인지 Mac이 확인해요."));
+  }
+  async sendFirmware() {
+    const file = this.firmwareFile.files[0];
+    if (!file || this.firmwareBusy) return;
+    const limit = this.data?.firmware?.maxSize;
+    if (limit && file.size > limit) {
+      this.firmwareMessage = boardText("이 보드의 앱 영역보다 큰 파일이에요.");
+      this.paintFirmware();
+      return;
+    }
+    this.firmwareBusy = true;
+    this.firmwareMessage = "";
+    this.paintFirmware();
+    try {
+      const response = await fetch(`/api/firmware/${this.id}`, {
+        method:"POST", headers:{"Content-Type":"application/octet-stream"}, body:file, redirect:"manual"
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || boardText("펌웨어를 보내지 못했어요."));
+      this.firmwareFile.value = "";
+      notice(boardPhrase`펌웨어 ${data.firmware.staged}을 준비했어요.`);
+      await refresh();
+    } catch (error) {
+      this.firmwareMessage = boardText(error.message);
+    } finally {
+      this.firmwareBusy = false;
+      this.paintFirmware();
+    }
+  }
+  async clearFirmware() {
+    if (this.firmwareBusy) return;
+    this.firmwareBusy = true;
+    try {
+      const response = await fetch(`/api/firmware-clear/${this.id}`, {
+        method:"POST", headers:{"Content-Type":"application/json"}, body:"{}"
+      });
+      if (!response.ok) throw new Error(boardText("대기 중인 펌웨어를 지우지 못했어요."));
+      notice(boardText("대기 중인 펌웨어를 지웠어요."));
+      await refresh();
+    } catch (error) {
+      this.firmwareMessage = error.message;
+    } finally {
+      this.firmwareBusy = false;
+      this.paintFirmware();
+    }
+  }
   async copySummary() {
     const data = this.data;
     const transport = methodLabel(data.method) || (data.lastMethod
       ? methodLabel(data.lastMethod) + boardText(" · 마지막") : boardText("미연결"));
     const report = [this.config.name,statusOf(data)[0],transport,
-      boardPhrase`응답 ${lastResponse(data.lastSeen)}`,data.applied ? boardText("레이아웃 적용 확인") : boardText("레이아웃 적용 미확인")].join(" · ");
+      boardPhrase`응답 ${lastResponse(data.lastSeen)}`,data.applied ? boardText("레이아웃 적용 확인") : boardText("레이아웃 적용 미확인"),
+      data.firmware?.build ? boardPhrase`빌드 ${data.firmware.build}` : "",
+      data.firmware?.net ? boardPhrase`요청 ${data.firmware.net.polls}회 · 새 연결 ${data.firmware.net.handshakes}회` : ""]
+      .filter(Boolean).join(" · ");
     try { await navigator.clipboard.writeText(report); notice(boardText("보드 상태 요약을 복사했어요.")); }
     catch { notice(boardText("이 브라우저에서 클립보드에 접근할 수 없습니다.")); }
   }
@@ -552,6 +652,7 @@ class BoardView {
     BoardPortraits.attach(this.artCanvas, slot, "ready", this.artDraft?.pixels || saved);
     this.artSave.disabled = !latest || this.artBusy || !this.artDraft;
     this.artReset.disabled = !latest || this.artBusy || !saved;
+    this.artUndo.disabled = !latest || this.artBusy || !(this.data.artUndo || []).includes(slot);
     $(".art-state", this.root).textContent = this.artMessage
       || (this.data.method && this.data.displayVersion < 4
         ? boardText("이미지 적용에는 새 보드 펌웨어가 필요해요.")
@@ -576,17 +677,17 @@ class BoardView {
     }
     this.paintArt();
   }
-  async savePortrait(pixels) {
+  async savePortrait(pixels, undo = false) {
     if (pixels === undefined || this.artBusy) return;
     this.artBusy = true;
     this.artMessage = "";
     this.artSlot.disabled = this.artFile.disabled = true;
     this.paintArt();
     try {
-      await this.requestPower("portrait", {name:this.artSlot.value, pixels});
+      await this.requestPower("portrait", undo ? {name:this.artSlot.value, undo:true} : {name:this.artSlot.value, pixels});
       this.artFile.value = "";
       this.artDraft = null;
-      notice(boardText(pixels === null ? "기본 이미지가 적용됐어요." : "이미지를 저장했어요."));
+      notice(boardText(undo ? "이전 이미지로 되돌렸어요." : pixels === null ? "기본 이미지가 적용됐어요." : "이미지를 저장했어요."));
       await refresh();
     } catch (error) {
       this.artMessage = boardText(error.message || "이미지를 저장하지 못했어요.");
@@ -858,11 +959,12 @@ class BoardView {
   paintPreview() {
     const {cards, selected, screen, method, view, viewVersion, overview} = this.data;
     const design = this.previewMode === "design";
-    const angle = this.activeEditor === "rotation" ? Number(this.rotationField.value)
-      : design ? 0 : this.data.screen?.rotation ?? 0;
-    this.screen.style.rotate = `${angle}deg`;
+    // The board turns its picture so it reads upright on the rotated device, so the live
+    // preview stays upright too. Only the rotation editor turns it, to show the direction.
+    const angle = this.activeEditor === "rotation" ? Number(this.rotationField.value) : 0;
     const dark = !design && screen?.screenOn === false;
     const disconnected = !design && !method;
+    this.screen.style.rotate = `${dark || disconnected ? 0 : angle}deg`;
     const page = design ? this.previewPage : view || "agent";
     const index = design ? this.activeIndex() : Math.max(0, cards.findIndex(card => card.badge === selected));
     const card = cards[index];
@@ -917,7 +1019,7 @@ class BoardView {
       const [title, subtitle] = disconnected ? hostUnavailable ? ["Host offline", boardText("Mac 연결을 확인하세요.")]
         : this.data.lastMethod ? ["Offline", boardText("보드의 다음 응답을 기다리고 있어요.")]
         : ["Waiting", boardText("보드를 연결하면 화면이 표시돼요.")]
-        : dark ? ["Screen off", "The board display is asleep."]
+        : dark ? ["Screen off", boardText("보드 화면이 꺼져 있어요. 보드를 터치하거나 화면 켜기를 누르세요.")]
         : panel || ["Waiting", ""];
       $(".summary-state", message).textContent = title;
       $("span", message).textContent = design && panel ? "Tap to return"
@@ -1301,7 +1403,9 @@ async function refresh() {
     showSelectedBoard();
     const access = $("#access");
     access.hidden = !latest.adminOrigin;
-    if (latest.adminOrigin) access.textContent = boardPhrase`외부 콘솔 · ${latest.adminOrigin}`;
+    if (latest.adminOrigin) access.textContent = boardPhrase`외부 콘솔 · ${latest.adminOrigin}` +
+      (latest.adminAuth === "legacy" ? " · " + boardText("Access JWT 직접 검증 꺼짐") : "");
+    access.title = latest.adminAuth === "legacy" ? boardText("remote_setup.py cloudflare로 팀 이름과 AUD를 등록하세요.") : "";
     $("#checked").textContent = boardPhrase`갱신 ${seenAt(latest.now)}`;
   } catch (error) {
     hostUnavailable = true;

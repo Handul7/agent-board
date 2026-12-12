@@ -46,12 +46,7 @@ class TouchInput {
   }
 
   Gesture tick(uint32_t now, bool doubleTapEnabled, uint8_t deadZone = TouchMapping::kDefaultDeadZone) {
-    if (pendingTap_ != Gesture::None && now - lastTap_ >= kDoubleTapMs &&
-        (!down_ || startedAt_ - lastTap_ >= kDoubleTapMs || now - startedAt_ >= kDoubleTapMs)) {
-      const Gesture tap = pendingTap_;
-      pendingTap_ = Gesture::None;
-      return tap;
-    }
+    if (pendingTap_ != Gesture::None && now - lastTap_ >= kDoubleTapMs) pendingTap_ = Gesture::None;
     const uint32_t timeout = releaseDebounceMs_ ? 180 : kReleaseMs;
     if (!down_ || now - lastContact_ < timeout) return Gesture::None;
     return release(lastContact_, doubleTapEnabled, deadZone);
@@ -91,14 +86,15 @@ class TouchInput {
       pendingTap_ = Gesture::None;
       return tap;
     }
+    // A tap acts at once instead of waiting out the double-tap window. A second tap in
+    // the same zone within the window then reports DoubleTap, whose action follows.
     if (pendingTap_ == tap && now - lastTap_ < kDoubleTapMs) {
       pendingTap_ = Gesture::None;
       return Gesture::DoubleTap;
     }
-    const Gesture previous = pendingTap_;
     pendingTap_ = tap;
     lastTap_ = now;
-    return previous;
+    return tap;
   }
 
  private:

@@ -16,9 +16,11 @@ import sys
 import time
 
 import agent_hub
+import agent_sources
 
 
-DEFAULT_STATE_DIR = Path(__file__).resolve().parents[2] / "work" / "codex-agent-screen"
+# Matches install.STATE_DIR (install.py imports this module, so the path is repeated here).
+DEFAULT_STATE_DIR = Path.home() / "Library" / "Application Support" / "CodexAgentScreen" / "state"
 COMPLETE_SECONDS = 25
 ACTIVE_SECONDS = 2 * 60 * 60
 KEEPALIVE_SECONDS = 1.8
@@ -182,6 +184,7 @@ def local_chats(codex_root, include_titles=False, links=None):
                     continue
                 names = [f"NULLIF({column}, '')" for column in ("name", "title") if column in cols]
                 title = ", COALESCE(" + ", ".join(names + ["''"]) + ")" if include_titles and names else ", ''"
+                started = next((column for column in ("created_at_ms", "created_at", "updated_at") if column in cols), "0")
                 visible = ["archived = 0", "COALESCE(source, '') NOT LIKE '%\"subagent\"%'"]
                 if "attached_thread_parent_id" in cols:
                     visible.append("attached_thread_parent_id IS NULL")
@@ -190,16 +193,30 @@ def local_chats(codex_root, include_titles=False, links=None):
                 recency = [key for key in ("recency_at_ms", "updated_at_ms") if key in cols]
                 order = ", ".join(recency + ["updated_at * 1000", "0"])
                 result = db.execute(
-                    f"SELECT id{title} FROM threads WHERE {' AND '.join(visible)} "
+                    f"SELECT id{title}, {started} FROM threads WHERE {' AND '.join(visible)} "
                     f"ORDER BY COALESCE({order}) DESC, id"
                 ).fetchall()
                 if links is not None:
                     links.update((identifier(session), f"codex://threads/{session}")
-                                 for session, _ in result if isinstance(session, str) and CHAT_ID.fullmatch(session))
-                return [(identifier(session), name) for session, name in result if session]
+                                 for session, *_ in result if isinstance(session, str) and CHAT_ID.fullmatch(session))
+                return [(identifier(session), name or (untitled(at) if include_titles else name))
+                        for session, name, at in result if session]
         except (OSError, sqlite3.Error):
             continue
     return None
+
+
+def untitled(started):
+    """Label for a chat that has no title yet, from when it started."""
+    try:
+        seconds = float(started)
+    except (TypeError, ValueError):
+        return "새 채팅"
+    if seconds > 1e11:  # Milliseconds.
+        seconds /= 1000
+    if seconds < 1e9:
+        return "새 채팅"
+    return time.strftime("새 채팅 · %m/%d %H:%M", time.localtime(seconds))
 
 
 def avatar_name(badge, portrait):
@@ -238,13 +255,13 @@ def roster_cards(db, chats, selected_badge=0, external=(), auto_priority=False, 
     native = list(dict.fromkeys(session for session, _ in chats)) if chats is not None else list(states)
     external_states = {"attention": ATTENTION, "working": WORKING, "failed": ATTENTION,
                        "complete": COMPLETE, "ready": READY}
-    states.update((session, external_states[state]) for session, _, state, _ in external)
-    ranked = [session for session, _, _, _ in external] + native
+    states.update((session, external_states[state]) for session, _, state, *_ in external)
+    ranked = [session for session, *_ in external] + native
     priority = {ATTENTION: 0, WORKING: 1, COMPLETE: 2, READY: 3}
     pending = {}
     if auto_priority:
         pending.update((session, at) for session, state, at in rows if state == ATTENTION)
-        pending.update((session, at) for session, _, state, at in external if state == "attention")
+        pending.update((session, at) for session, _, state, at, *_ in external if state == "attention")
     ranked.sort(key=lambda session: (0, pending[session]) if session in pending
                 else (1, priority[states.get(session, READY)]))
     known = dict(db.execute("SELECT session, badge FROM avatars"))
@@ -310,9 +327,9 @@ def encode_roster(cards, portraits=None, focus=0):
 
 
 def board_sources(db, cards, external):
-    outside = {session for session, *_ in external}
+    outside = {item[0]: item[4] if len(item) > 4 else "OpenClaw" for item in external}
     sessions = dict(db.execute("SELECT badge, session FROM avatars"))
-    return {badge: "OpenClaw" if sessions.get(badge) in outside else "Codex" for badge, _ in cards}
+    return {badge: outside.get(sessions.get(badge), "Codex") for badge, _ in cards}
 
 
 def board_overview(db, names, cards, rows, external_tasks):
@@ -543,8 +560,8 @@ def run(state_dir, device_serial, codex_root, board="square"):
                     chats = current_chats
                 last_index_read = now
             hub_enabled = agent_hub.enabled(state_dir)
-            snapshot = agent_hub.openclaw_snapshot(state_dir) if hub_enabled else {"tasks": []}
-            external = agent_hub.board_tasks(state_dir, snapshot)
+            snaps = agent_sources.snapshots(state_dir)
+            external = agent_sources.board_tasks(snaps)
             rows = live_state_rows(db)
             cards, focus = roster_cards(db, chats, selected, external, hub_enabled, rows)
             new_portraits = assign_portraits(cards, portraits)
@@ -606,10 +623,10 @@ def run(state_dir, device_serial, codex_root, board="square"):
                     ):
                         sent_pair = request["id"]
                     screen_report = read_screen(connection, display_power.device_report)
-                names = [*(chats or ()), *((session, title) for session, title, _, _ in external)]
+                names = [*(chats or ()), *((session, title) for session, title, *_ in external)]
                 wanted = card_titles(db, cards, names)
                 sources = board_sources(db, cards, external)
-                overview = board_overview(db, names, cards, rows, snapshot["tasks"])
+                overview = board_overview(db, names, cards, rows, agent_sources.tasks(snaps))
                 if mask is not None:
                     cached_titles = {key: value for key, value in cached_titles.items() if key in wanted}
                     if update_titles(connection, cards, wanted, cached_titles, mask, TITLE_RENDERER):

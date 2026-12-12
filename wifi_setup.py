@@ -21,6 +21,10 @@ class BoardUnavailable(RuntimeError):
     pass
 
 
+class BoardRejected(BoardUnavailable):
+    pass
+
+
 def make_packet(config, board, values):
     if board not in ("round", "square"):
         raise ValueError("보드 모델을 확인해 주세요.")
@@ -58,6 +62,17 @@ def update_endpoint(config, board, port=None):
         send_packet(connection, b"~URL," + base64.b64encode(url) + b"\n")
 
 
+def update_token(board, token, port=None):
+    """Store a rotated host token on the board, retaining its Wi-Fi network and URL."""
+    if not _board_token.fullmatch(token or ""):
+        raise ValueError("새 보드 토큰 형식을 확인해 주세요.")
+    with registered_connection(board, port) as connection:
+        try:
+            send_packet(connection, b"~TOKEN," + token.encode("ascii") + b"\n")
+        except BoardRejected:
+            raise BoardRejected("보드가 새 토큰을 받지 못했어요. 펌웨어를 최신 버전으로 올리고, "
+                                "Wi-Fi가 등록된 보드인지 확인해 주세요.") from None
+
 
 def send_packet(connection, packet):
     connection.reset_input_buffer()
@@ -68,7 +83,7 @@ def send_packet(connection, packet):
         if reply == b"WIFI SAVED":
             return
         if reply == b"WIFI INVALID":
-            raise BoardUnavailable("보드가 Wi-Fi 설정을 저장하지 못했어요.")
+            raise BoardRejected("보드가 Wi-Fi 설정을 저장하지 못했어요.")
     raise BoardUnavailable("보드가 응답하지 않았어요. USB 연결을 확인해 주세요.")
 
 

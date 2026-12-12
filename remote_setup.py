@@ -12,7 +12,10 @@ import shutil
 import subprocess
 import tempfile
 import time
+from urllib.parse import urlsplit
 
+import access_jwt
+import firmware_update
 import install
 import remote
 import screen_layout
@@ -24,7 +27,7 @@ CONFIG = install.STATE_DIR / "remote.json"
 HERE = Path(__file__).resolve().parent
 CONSOLE_FILES = ("bridge.py", "screen_layout.py", "button_mapping.py", "display_power.py", "connection_log.py",
                  "remote.py", "remote_setup.py", "wifi_setup.py", "custom_art.py", "install.py",
-                 "agent_hub.py", "touch_mapping.py", "render_title.swift")
+                 "agent_hub.py", "agent_sources.py", "access_jwt.py", "firmware_update.py", "touch_mapping.py", "render_title.swift")
 PREVIOUS = install.INSTALL_DIR / "previous-console"
 
 
@@ -175,6 +178,66 @@ def pair(port, board):
     print("Wi-Fi 설정을 저장했습니다. USB 데이터 연결을 끊으면 Wi-Fi로 접속합니다.")
 
 
+def enable_cloudflare(team, aud, origin=None, user=None):
+    settings = config()
+    domain = access_jwt.team_domain(team)
+    aud = aud.strip().lower()
+    if not access_jwt.valid_aud(aud):
+        raise RuntimeError("Access 애플리케이션의 AUD 태그(64자리)를 확인해 주세요.")
+    origin = origin or settings.get("cloudflareOrigin")
+    user = user or settings.get("cloudflareUser")
+    parsed = urlsplit(origin or "")
+    if parsed.scheme != "https" or not parsed.netloc or parsed.path not in ("", "/"):
+        raise RuntimeError("--origin에 대시보드의 https 주소를 입력해 주세요.")
+    if not user or "@" not in user:
+        raise RuntimeError("--user에 Access 정책에서 허용한 이메일을 입력해 주세요.")
+    try:
+        access_jwt.KeySet().key(domain, "")
+    except access_jwt.InvalidToken as error:
+        if str(error) != "unknown signing key":
+            raise RuntimeError(f"{domain}의 서명 키를 받지 못했어요. 팀 이름과 인터넷 연결을 확인해 주세요.") from None
+    settings.update(cloudflareTeam=domain.split(".")[0], cloudflareAud=aud,
+                    cloudflareOrigin=f"https://{parsed.netloc}", cloudflareUser=user)
+    screen_layout.write_json(CONFIG, settings)
+    print(f"Cloudflare Access JWT 검증을 켰습니다. {settings['cloudflareOrigin']} · {user}")
+
+
+def rotate_token(board, port=None, revoke=False):
+    settings = config()
+    tokens = settings.setdefault("tokens", {})
+    if not remote.TOKEN.fullmatch(tokens.get(board, "")):
+        raise RuntimeError("install을 먼저 실행하세요.")
+    token = secrets.token_hex(32)
+    if not revoke:
+        try:
+            wifi_setup.update_token(board, token, port)
+        except wifi_setup.BoardUnavailable as error:
+            raise RuntimeError(f"{error}\n보드를 잃어버렸다면 --revoke로 이전 토큰만 폐기할 수 있어요.") from None
+    tokens[board] = token
+    screen_layout.write_json(CONFIG, settings)
+    if revoke:
+        print("이전 토큰을 폐기했습니다. 이 보드는 Wi-Fi 등록(pair-*)을 다시 해야 연결됩니다.")
+    else:
+        print("새 토큰을 보드에 저장했습니다. 보드가 재시작한 뒤 새 토큰으로 접속합니다.")
+
+
+def stage_firmware(board, image=None, clear=False):
+    if clear:
+        firmware_update.clear(install.STATE_DIR, board)
+        print("대기 중인 펌웨어를 지웠습니다.")
+        return
+    if not image:
+        info = firmware_update.staged(install.STATE_DIR, board)
+        print(f"대기 중인 펌웨어: {info['md5'][:8]} · {info['size']:,}바이트" if info else "대기 중인 펌웨어가 없습니다.")
+        return
+    try:
+        info = firmware_update.stage(install.STATE_DIR, board, Path(image).expanduser())
+    except (OSError, ValueError) as error:
+        raise RuntimeError(str(error)) from None
+    print(f"{board} 보드용 펌웨어 {info['md5'][:8]}({info['size']:,}바이트)을 준비했습니다.")
+    print("Wi-Fi로 연결된 보드가 다음 응답 때 내려받아 설치하고 재시작합니다. 전원을 연결해 두세요.")
+
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser()
@@ -189,6 +252,20 @@ def main():
     wifi.add_argument("port")
     round_wifi = commands.add_parser("pair-round")
     round_wifi.add_argument("port")
+    cloudflare = commands.add_parser("cloudflare", help="Access JWT를 대시보드에서 직접 검증합니다.")
+    cloudflare.add_argument("--team", required=True, help="Zero Trust 팀 이름 (예: myteam 또는 myteam.cloudflareaccess.com)")
+    cloudflare.add_argument("--aud", required=True, help="Access 애플리케이션의 Application Audience (AUD) 태그")
+    cloudflare.add_argument("--origin", help="대시보드 https 주소. 이미 설정돼 있으면 생략")
+    cloudflare.add_argument("--user", help="허용한 이메일. 이미 설정돼 있으면 생략")
+    rotate = commands.add_parser("rotate-token", help="보드 접속 토큰을 새로 발급합니다.")
+    rotate.add_argument("board", choices=screen_layout.BOARDS)
+    rotate.add_argument("--port", help="USB 포트. 보드가 하나만 연결돼 있으면 생략")
+    rotate.add_argument("--revoke", action="store_true",
+                        help="보드 없이 이전 토큰만 폐기합니다 (분실 시). 이후 Wi-Fi 등록을 다시 해야 합니다.")
+    ota = commands.add_parser("ota", help="Wi-Fi로 연결된 보드에 펌웨어를 보냅니다.")
+    ota.add_argument("board", choices=screen_layout.BOARDS)
+    ota.add_argument("image", nargs="?", help="arduino-cli가 만든 AgentScreen.ino.bin 경로. 생략하면 대기 상태를 표시")
+    ota.add_argument("--clear", action="store_true", help="대기 중인 펌웨어를 지웁니다.")
     options = parser.parse_args()
     if options.command == "install":
         setup(options.openclaw_cli)
@@ -196,6 +273,12 @@ def main():
         rollback()
     elif options.command == "tailscale":
         enable_tailscale(options.cli)
+    elif options.command == "cloudflare":
+        enable_cloudflare(options.team, options.aud, options.origin, options.user)
+    elif options.command == "ota":
+        stage_firmware(options.board, options.image, options.clear)
+    elif options.command == "rotate-token":
+        rotate_token(options.board, options.port, options.revoke)
     else:
         pair(options.port, options.command.removeprefix("pair-"))
 

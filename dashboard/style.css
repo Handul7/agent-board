@@ -865,6 +865,7 @@ details[open] > summary::after { transform: translateY(2px) rotate(225deg); }
 .agent-row.unread { background: #1a293b; }
 .agent-avatar { flex: 0 0 36px; width: 36px; height: 36px; display: grid; place-content: center; border-radius: 9px; background: #283954; color: #cce2ff; font: 650 .9rem ui-monospace, monospace; }
 .agent-avatar.claw { background: #462e3b; color: #ffc3bc; }
+.agent-avatar.external { background: #2f3d2c; color: #cdeec0; }
 .agent-avatar-frame { display: block; width: 26px; aspect-ratio: 18 / 14; overflow: hidden; }
 .agent-avatar-frame img { display: block; width: 600%; max-width: none; height: auto; image-rendering: pixelated; }
 .agent-details { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2px; }
@@ -1118,3 +1119,5 @@ summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 /* Keep the glyph at a consistent size inside the colored settings tiles. */
 .settings-switch .icon-tile { display: grid; place-items: center; flex: none; }
 .settings-switch .icon-tile .ui-icon { color: inherit; }
+.firmware-upload { display: grid; gap: 8px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line, #2a3446); }
+.firmware-upload .editor-actions { margin-top: 0; }

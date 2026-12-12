@@ -44,6 +44,17 @@ If the board stops updating, check **Connection details** for the time and trans
 
 Use [the custom portrait guide](docs/portraits.md) to browse the built-in images or replace an image from the dashboard.
 
+## Security and integrations
+
+- Remote dashboard through Cloudflare Access: run `python3 remote_setup.py cloudflare --team … --aud … --origin … --user …` so the dashboard verifies the Access JWT signature itself instead of relying on headers. Details are in the [Mac mini guide](Mac-mini-setup.md#cloudflare에서-개인-대시보드-열기).
+- Lost or shared a board: `python3 remote_setup.py rotate-token square` (or `round`) issues a new board token over USB. Add `--revoke` to disable the old token without the board.
+- After one USB upload of current firmware, later builds install over Wi-Fi: `python3 remote_setup.py ota square path/to/AgentScreen.ino.bin`. See the [firmware guide](docs/firmware.md#update-over-wi-fi).
+- Other agent tools connect through adapters in `agent_sources.py`. See the [integration guide](docs/integrations.md).
+
+## Development
+
+Run the tests from the repository root with `python3 -m unittest discover -s tests -t .`. They need no board, network or Codex installation.
+
 ## Local data
 
 The Mac host stores its board registrations and configuration under `~/Library/Application Support/CodexAgentScreen`. The demo's separate `state/` directory is ignored by Git. Wi-Fi credentials move directly to the selected board, and custom images are stored on the host and sent to the board. The dashboard sends task state and chat titles to the board. Configure Tailscale only if remote access is needed.

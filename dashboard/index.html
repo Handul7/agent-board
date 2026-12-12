@@ -226,7 +226,7 @@
               <summary>다른 장소에서 Wi-Fi 바꾸기</summary>
               <ol>
                 <li>보드에서 ‘Wi-Fi 설정 화면’으로 배정한 버튼이나 제스처를 사용하세요.</li>
-                <li>휴대폰에서 보드 화면에 나온 <code>CodexBoard-…</code> Wi-Fi에 화면의 비밀번호로 연결하세요.</li>
+                <li>휴대폰에서 보드 화면에 나온 <code>AgentBoard-…</code> Wi-Fi에 화면의 비밀번호로 연결하세요.</li>
                 <li><a href="http://192.168.4.1/" target="_blank" rel="noopener noreferrer">보드의 Wi-Fi 설정 열기</a>에서 새 2.4GHz 네트워크를 등록하세요.</li>
               </ol>
               <p class="hint">다른 장소로 가져가기 전에 물리 버튼 또는 터치 제스처 메뉴에서 ‘Wi-Fi 설정 화면’을 배정하세요.</p>
@@ -269,6 +269,7 @@
             <p class="hint">투명 배경의 PNG를 권장해요. 사용자 이미지는 정지 그림으로 표시돼요.</p>
             <p class="hint art-state" role="status"></p>
             <div class="editor-actions">
+              <button class="art-undo plain" type="button">이전 이미지로 되돌리기</button>
               <button class="art-reset plain" type="button">기본 이미지 복원</button>
               <button class="art-save primary" type="button">이미지 교체</button>
             </div>
@@ -405,7 +406,23 @@
             <div><dt>연결 방식</dt><dd class="method"></dd></div>
             <div><dt>마지막 응답</dt><dd class="seen"></dd></div>
             <div class="signal-fact" hidden><dt>Wi-Fi 신호</dt><dd class="signal"></dd></div>
+            <div class="restart-fact" hidden><dt>마지막 재시작</dt><dd class="restart"></dd></div>
+            <div class="firmware-fact" hidden><dt>펌웨어 업데이트</dt><dd class="firmware"></dd></div>
+            <div class="build-fact" hidden><dt>펌웨어 빌드</dt><dd class="build"></dd></div>
+            <div class="uptime-fact" hidden><dt>가동 시간</dt><dd class="uptime"></dd></div>
+            <div class="reuse-fact" hidden><dt>연결 재사용</dt><dd class="reuse"></dd></div>
+            <div class="drops-fact" hidden><dt>Wi-Fi 끊김 · 요청 실패</dt><dd class="drops"></dd></div>
           </dl>
+          <div class="firmware-upload">
+            <label class="art-upload">Wi-Fi로 보낼 펌웨어
+              <input class="firmware-file" type="file" accept=".bin,application/octet-stream">
+            </label>
+            <p class="hint firmware-state" role="status"></p>
+            <div class="editor-actions">
+              <button class="firmware-clear plain" type="button">대기 취소</button>
+              <button class="firmware-send primary" type="button">펌웨어 보내기</button>
+            </div>
+          </div>
           <button type="button" class="copy-summary plain"><span class="ui-icon icon-copy" aria-hidden="true"></span><span>상태 요약 복사</span></button>
         </details>
       </div>
