@@ -687,15 +687,21 @@ void drawAlerts() {
 
 void drawStatus() { redrawRequired = true; }
 
+uint32_t lastRedrawUs = 0, slowestRedrawUs = 0, redrawCount = 0;
+
 void redrawContent(uint32_t now) {
   if (!contentVisible()) return;
   if (redrawRequired || (page == BoardView::Alerts && drawnAlertMinute != time(nullptr) / 60)) {
     redrawRequired = false;
+    const uint32_t started = micros();
     memset(previousInk, 0, sizeof(previousInk));
     display.fillScreen(kBackground);
     if (page == BoardView::Home) drawHome(now);
     if (page == BoardView::Agent) drawAgent(now);
     if (page == BoardView::Alerts) drawAlerts();
+    lastRedrawUs = micros() - started;
+    slowestRedrawUs = std::max(slowestRedrawUs, lastRedrawUs);
+    ++redrawCount;
     return;
   }
   if (page == BoardView::Agent) {
@@ -1531,6 +1537,18 @@ void loop() {
       Serial.println("PRIORITY V1");
     } else if (input == 'm') {
       Serial.printf("MOTION V1 %s frame=%u\n", motionBuffers && decodedFrame != UINT16_MAX ? "OK" : "WAIT", drawnFrame);
+    } else if (input == 'r') {
+      Serial.printf("REDRAW last=%lums slowest=%lums count=%lu page=%s\n",
+                    static_cast<unsigned long>(lastRedrawUs / 1000), static_cast<unsigned long>(slowestRedrawUs / 1000),
+                    static_cast<unsigned long>(redrawCount), viewName(page));
+    } else if (input == 'n' || input == 'p') {
+      // Diagnostic: switch cards from the serial port and time the full redraw.
+      const uint32_t at = millis();
+      runAction(input == 'n' ? Action::Next : Action::Previous, at);
+      const uint32_t started = micros();
+      redrawContent(at);
+      Serial.printf("SWITCH chat=%lu redraw=%lums\n", static_cast<unsigned long>(activeBadge),
+                    static_cast<unsigned long>((micros() - started) / 1000));
     } else if (input == 'f') {
       Serial.printf("FIRMWARE %s update=%s\n", kModelMarker, remote::installedUpdate());
     } else if (input == 'z') {

@@ -64,6 +64,7 @@ const boardEnglish = Object.freeze({
   "연결 방식": "Connection",
   "마지막 응답": "Last response",
   "마지막 재시작": "Last restart",
+  "보드 화면이 꺼져 있어요. 보드를 터치하거나 화면 켜기를 누르세요.": "The board display is asleep. Touch the board or press Turn display on.",
   "펌웨어 업데이트": "Firmware update",
   "전원 켜짐": "Powered on",
   "설정 또는 업데이트 후 재시작": "Restarted after setup or update",

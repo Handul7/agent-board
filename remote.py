@@ -541,6 +541,9 @@ class ExternalAdmin(Admin):
 
 
 class Device(Handler):
+    # Keep-alive lets a board reuse one TLS session instead of a handshake per poll.
+    protocol_version = "HTTP/1.1"
+
     def do_GET(self):
         match = re.fullmatch(r"/v1/board/(square|round)(/firmware)?", self.path)
         if not match:

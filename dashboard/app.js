@@ -873,9 +873,10 @@ class BoardView {
     const design = this.previewMode === "design";
     const angle = this.activeEditor === "rotation" ? Number(this.rotationField.value)
       : design ? 0 : this.data.screen?.rotation ?? 0;
-    this.screen.style.rotate = `${angle}deg`;
     const dark = !design && screen?.screenOn === false;
     const disconnected = !design && !method;
+    // A dark or disconnected panel shows a status note, not the board's image: keep it upright.
+    this.screen.style.rotate = `${dark || disconnected ? 0 : angle}deg`;
     const page = design ? this.previewPage : view || "agent";
     const index = design ? this.activeIndex() : Math.max(0, cards.findIndex(card => card.badge === selected));
     const card = cards[index];
@@ -930,7 +931,7 @@ class BoardView {
       const [title, subtitle] = disconnected ? hostUnavailable ? ["Host offline", boardText("Mac 연결을 확인하세요.")]
         : this.data.lastMethod ? ["Offline", boardText("보드의 다음 응답을 기다리고 있어요.")]
         : ["Waiting", boardText("보드를 연결하면 화면이 표시돼요.")]
-        : dark ? ["Screen off", "The board display is asleep."]
+        : dark ? ["Screen off", boardText("보드 화면이 꺼져 있어요. 보드를 터치하거나 화면 켜기를 누르세요.")]
         : panel || ["Waiting", ""];
       $(".summary-state", message).textContent = title;
       $("span", message).textContent = design && panel ? "Tap to return"

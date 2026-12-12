@@ -62,6 +62,8 @@ unsigned resetReason = 0;
 std::atomic<uint32_t> requestFailures{0};
 std::atomic<int> lastRequestError{0};
 std::atomic<int> lastTlsError{0};
+std::atomic<uint32_t> pollCount{0};
+std::atomic<uint32_t> tlsHandshakes{0};
 uint32_t screenReport = 55U << 1;
 uint64_t screenRotationRevision = 0;
 std::atomic<BoardView> currentView{BoardView::Home};
@@ -144,14 +146,37 @@ class Buffer : public Stream {
   size_t used_ = 0;
 };
 
+// One TLS session is kept open across polls. A fresh handshake every 3.5 s costs
+// noticeable CPU and PSRAM bandwidth that the display loop shares.
+NetworkClientSecure tls;
+HTTPClient request;
+
+// Ends a request, keeping the connection only when its response was read in full.
+struct RequestScope {
+  bool complete = false;
+  ~RequestScope() {
+    request.end();
+    if (!complete) tls.stop();
+  }
+};
+
 void poll(const char *previous, uint32_t selected) {
-  NetworkClientSecure tls;
-  tls.setCACert(kFunnelRoots);
-  tls.setHandshakeTimeout(5);
-  HTTPClient request;
-  request.setConnectTimeout(4500);
-  request.setTimeout(4500);
-  if (!request.begin(tls, settings.url)) return;
+  static bool configured = false;
+  if (!configured) {
+    tls.setCACert(kFunnelRoots);
+    tls.setHandshakeTimeout(5);
+    request.setReuse(true);
+    request.setConnectTimeout(4500);
+    request.setTimeout(4500);
+    configured = true;
+  }
+  ++pollCount;
+  if (!tls.connected()) ++tlsHandshakes;
+  if (!request.begin(tls, settings.url)) {
+    tls.stop();
+    return;
+  }
+  RequestScope scope;
   const char *headers[] = {"ETag", "X-Firmware"};
   request.collectHeaders(headers, 2);
   request.addHeader("X-Board-Firmware", installedFirmware);
@@ -200,6 +225,7 @@ void poll(const char *previous, uint32_t selected) {
       offeredSize = static_cast<size_t>(size);
     }
   }
+  if (status == 304 || request.getSize() == 0) scope.complete = true;
   const String revision = request.header("ETag");
   if (revision.length() != 34 || revision[0] != '"' || revision[33] != '"' ||
       !isHex(revision.c_str() + 1, 32)) return;
@@ -214,9 +240,10 @@ void poll(const char *previous, uint32_t selected) {
     if (!packet.frames) return;
     Buffer result(packet.frames);
     const int read = request.writeToStream(&result);
-    if (read <= 0 || static_cast<size_t>(read) != result.size() || !result.ended() ||
-        (request.getSize() >= 0 && read != request.getSize()) ||
-        xQueueSend(incoming, &packet, 0) != pdTRUE) free(packet.frames);
+    const bool whole = read > 0 && static_cast<size_t>(read) == result.size() && result.ended() &&
+                       (request.getSize() < 0 || read == request.getSize());
+    scope.complete = whole && request.getSize() >= 0;
+    if (!whole || xQueueSend(incoming, &packet, 0) != pdTRUE) free(packet.frames);
   }
 }
 
@@ -228,22 +255,23 @@ void installUpdate() {
   const size_t size = offeredSize;
   offeredFirmware[0] = '\0';
   updating.store(1);
+  tls.stop();  // Free the polling session's buffers for the download.
   bool installed = false;
   {
-    NetworkClientSecure tls;
-    tls.setCACert(kFunnelRoots);
-    tls.setHandshakeTimeout(5);
-    HTTPClient request;
-    request.setConnectTimeout(4500);
-    request.setTimeout(8000);
-    if (request.begin(tls, String(settings.url) + "/firmware")) {
-      request.addHeader("Authorization", String("Bearer ") + settings.token);
-      if (request.GET() == 200 && request.getSize() > 0 && static_cast<size_t>(request.getSize()) == size &&
+    NetworkClientSecure download;
+    download.setCACert(kFunnelRoots);
+    download.setHandshakeTimeout(5);
+    HTTPClient fetch;
+    fetch.setConnectTimeout(4500);
+    fetch.setTimeout(8000);
+    if (fetch.begin(download, String(settings.url) + "/firmware")) {
+      fetch.addHeader("Authorization", String("Bearer ") + settings.token);
+      if (fetch.GET() == 200 && fetch.getSize() > 0 && static_cast<size_t>(fetch.getSize()) == size &&
           Update.begin(size) && Update.setMD5(md5)) {
-        installed = Update.writeStream(*request.getStreamPtr()) == size && Update.end();
+        installed = Update.writeStream(*fetch.getStreamPtr()) == size && Update.end();
         if (!installed) Update.abort();
       }
-      request.end();
+      fetch.end();
     }
   }
   if (installed) {
@@ -397,8 +425,9 @@ uint8_t updateState() { return updating.load(); }
 const char *installedUpdate() { return installedFirmware; }
 
 void printDiagnostics(Print &output) {
-  output.printf("NET CHECK http=%d tls=%d failures=%lu heap=%lu largest=%lu ip=%s dns=%s\n",
+  output.printf("NET CHECK http=%d tls=%d failures=%lu polls=%lu handshakes=%lu heap=%lu largest=%lu ip=%s dns=%s\n",
     httpStatus.load(), lastTlsError.load(), static_cast<unsigned long>(requestFailures.load()),
+    static_cast<unsigned long>(pollCount.load()), static_cast<unsigned long>(tlsHandshakes.load()),
     static_cast<unsigned long>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
     static_cast<unsigned long>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
     WiFi.localIP().toString().c_str(), WiFi.dnsIP().toString().c_str());
