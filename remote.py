@@ -309,13 +309,14 @@ class State:
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, port, handler, state):
+    def __init__(self, port, handler, state, idle_seconds=6):
         super().__init__(("127.0.0.1", port), handler)
         self.state = state
+        self.idle_seconds = idle_seconds
 
     def get_request(self):
         connection, address = super().get_request()
-        connection.settimeout(6)
+        connection.settimeout(self.idle_seconds)
         return connection, address
 
 
@@ -675,7 +676,9 @@ def main():
     stop = threading.Event()
     integration = threading.Thread(target=agent_sources.monitor, args=(state.state_dir, bridge.database, stop), daemon=True)
     with (Server(options.admin_port, Admin, state) as admin,
-          Server(options.device_port, Device, state) as device,
+          # Boards poll every 3.5 s over a kept-alive connection through Tailscale Funnel.
+          # Closing idle connections only well after that avoids racing the proxy's reuse.
+          Server(options.device_port, Device, state, idle_seconds=65) as device,
           Server(options.serve_port, ExternalAdmin, state) as external):
         workers = [threading.Thread(target=service.serve_forever, daemon=True) for service in (device, external)]
         for thread in workers:

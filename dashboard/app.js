@@ -522,7 +522,8 @@ class BoardView {
       build: firmware.build,
       uptime: net ? uptimeLabel(net.uptime) : "",
       reuse: net ? boardPhrase`요청 ${net.polls}회 · 새 연결 ${net.handshakes}회` : "",
-      drops: firmware.wifiDrops == null ? "" : boardPhrase`${firmware.wifiDrops}회 · ${firmware.requestFailures}회`,
+      drops: firmware.wifiDrops == null ? "" : boardPhrase`${firmware.wifiDrops}회 · ${firmware.requestFailures}회`
+        + (firmware.lastError ? ` (${boardText("마지막 오류")} ${firmware.lastError})` : ""),
     };
     for (const [key, value] of Object.entries(facts)) {
       $(`.${key}-fact`, this.root).hidden = !value;

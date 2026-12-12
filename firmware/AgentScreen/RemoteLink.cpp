@@ -171,12 +171,12 @@ void poll(const char *previous, uint32_t selected) {
     configured = true;
   }
   ++pollCount;
-  if (!tls.connected()) ++tlsHandshakes;
-  if (!request.begin(tls, settings.url)) {
-    tls.stop();
-    return;
-  }
   RequestScope scope;
+  int status = HTTPC_ERROR_CONNECTION_REFUSED;
+  for (int attempt = 0; attempt < 2; ++attempt) {
+  const bool reused = tls.connected();
+  if (!reused) ++tlsHandshakes;
+  if (!request.begin(tls, settings.url)) return;
   const char *headers[] = {"ETag", "X-Firmware"};
   request.collectHeaders(headers, 2);
   request.addHeader("X-Board-Firmware", installedFirmware);
@@ -214,7 +214,16 @@ void poll(const char *previous, uint32_t selected) {
   request.addHeader("X-Board-Selected", String(selected));
   request.addHeader("X-Board-Rssi", String(WiFi.RSSI()));
   if (*previous) request.addHeader("If-None-Match", previous);
-  const int status = request.GET();
+  status = request.GET();
+  // The host may have closed a kept-alive connection while it sat idle. That fails at
+  // once, so retry on a fresh connection instead of waiting for the next poll.
+  if (status < 0 && reused && attempt == 0) {
+    request.end();
+    tls.stop();
+    continue;
+  }
+  break;
+  }
   httpStatus.store(status);
   if (status != 200 && status != 304) {
     ++requestFailures;

@@ -100,4 +100,5 @@ def status(state_dir, board, heartbeat):
         "net": heartbeat.get("net"),
         "wifiDrops": link.get("wifi_disconnects") if link else None,
         "requestFailures": link.get("request_failures") if link else None,
+        "lastError": link.get("http_error") if link and link.get("request_failures") else None,
     }

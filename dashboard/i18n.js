@@ -66,6 +66,7 @@ const boardEnglish = Object.freeze({
   "마지막 재시작": "Last restart",
   "펌웨어 빌드": "Firmware build",
   "가동 시간": "Uptime",
+  "마지막 오류": "last error",
   "연결 재사용": "Connection reuse",
   "Wi-Fi 끊김 · 요청 실패": "Wi-Fi drops · failed requests",
   "요청 {0}회 · 새 연결 {1}회": "{0} requests · {1} new connections",
