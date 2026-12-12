@@ -24,6 +24,21 @@ Back up existing flash if you need to restore factory firmware or settings. Unpl
 
 Return to the [dashboard setup](../README.md#connect-a-board) after the board restarts.
 
+## Update over Wi-Fi
+
+Once a board runs firmware with Wi-Fi update support, later builds can be sent from the host without a cable. Build with `--output-dir`, then stage the application image on the Mac that runs Agent Board.
+
+```sh
+arduino-cli compile --fqbn '…' --output-dir build/square firmware/AgentScreen
+python3 remote_setup.py ota square build/square/AgentScreen.ino.bin   # round: add the round build flags and use "round"
+```
+
+The host checks that the image was built for that model. A board connected over Wi-Fi downloads it on its next poll through the same authenticated HTTPS route, verifies the size and MD5, shows **UPDATING**, and restarts. Keep the board on power. A failed download leaves the running firmware in place and is retried after the next restart. **Connection details** in the dashboard shows the progress. `python3 remote_setup.py ota square --clear` removes a staged image.
+
+The first installation of this firmware still needs USB. An image that boots but misbehaves is not rolled back automatically, so keep a USB cable available for recovery.
+
+Send `f` in a serial monitor to read the model marker and the last image installed over Wi-Fi.
+
 ## Connection diagnostics
 
 In a serial monitor at 115200 baud, send `z` to read Wi-Fi association, IP, network-time and HTTP status. Send `Z` for the last TLS error, failed-request count, free internal heap, largest free block, local IP and DNS server. These commands do not reveal the stored SSID, password or board token. Connection history on the host is saved in `state/connection.log` and its rotated backup.

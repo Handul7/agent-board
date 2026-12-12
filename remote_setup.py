@@ -15,6 +15,7 @@ import time
 from urllib.parse import urlsplit
 
 import access_jwt
+import firmware_update
 import install
 import remote
 import screen_layout
@@ -26,7 +27,7 @@ CONFIG = install.STATE_DIR / "remote.json"
 HERE = Path(__file__).resolve().parent
 CONSOLE_FILES = ("bridge.py", "screen_layout.py", "button_mapping.py", "display_power.py", "connection_log.py",
                  "remote.py", "remote_setup.py", "wifi_setup.py", "custom_art.py", "install.py",
-                 "agent_hub.py", "agent_sources.py", "access_jwt.py", "touch_mapping.py", "render_title.swift")
+                 "agent_hub.py", "agent_sources.py", "access_jwt.py", "firmware_update.py", "touch_mapping.py", "render_title.swift")
 PREVIOUS = install.INSTALL_DIR / "previous-console"
 
 
@@ -220,6 +221,23 @@ def rotate_token(board, port=None, revoke=False):
         print("새 토큰을 보드에 저장했습니다. 보드가 재시작한 뒤 새 토큰으로 접속합니다.")
 
 
+def stage_firmware(board, image=None, clear=False):
+    if clear:
+        firmware_update.clear(install.STATE_DIR, board)
+        print("대기 중인 펌웨어를 지웠습니다.")
+        return
+    if not image:
+        info = firmware_update.staged(install.STATE_DIR, board)
+        print(f"대기 중인 펌웨어: {info['md5'][:8]} · {info['size']:,}바이트" if info else "대기 중인 펌웨어가 없습니다.")
+        return
+    try:
+        info = firmware_update.stage(install.STATE_DIR, board, Path(image).expanduser())
+    except (OSError, ValueError) as error:
+        raise RuntimeError(str(error)) from None
+    print(f"{board} 보드용 펌웨어 {info['md5'][:8]}({info['size']:,}바이트)을 준비했습니다.")
+    print("Wi-Fi로 연결된 보드가 다음 응답 때 내려받아 설치하고 재시작합니다. 전원을 연결해 두세요.")
+
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser()
@@ -244,6 +262,10 @@ def main():
     rotate.add_argument("--port", help="USB 포트. 보드가 하나만 연결돼 있으면 생략")
     rotate.add_argument("--revoke", action="store_true",
                         help="보드 없이 이전 토큰만 폐기합니다 (분실 시). 이후 Wi-Fi 등록을 다시 해야 합니다.")
+    ota = commands.add_parser("ota", help="Wi-Fi로 연결된 보드에 펌웨어를 보냅니다.")
+    ota.add_argument("board", choices=screen_layout.BOARDS)
+    ota.add_argument("image", nargs="?", help="arduino-cli가 만든 AgentScreen.ino.bin 경로. 생략하면 대기 상태를 표시")
+    ota.add_argument("--clear", action="store_true", help="대기 중인 펌웨어를 지웁니다.")
     options = parser.parse_args()
     if options.command == "install":
         setup(options.openclaw_cli)
@@ -253,6 +275,8 @@ def main():
         enable_tailscale(options.cli)
     elif options.command == "cloudflare":
         enable_cloudflare(options.team, options.aud, options.origin, options.user)
+    elif options.command == "ota":
+        stage_firmware(options.board, options.image, options.clear)
     elif options.command == "rotate-token":
         rotate_token(options.board, options.port, options.revoke)
     else:

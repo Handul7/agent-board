@@ -35,6 +35,12 @@ constexpr int16_t kHeight = 480;
 constexpr int16_t kDotY = 454;
 constexpr int16_t kFooterY = 447;
 #endif
+// Lets the host confirm that a firmware image was built for this board model.
+#if defined(AGENT_BOARD_ROUND_175) || defined(AGENT_BOARD_ROUND_175C)
+constexpr char kModelMarker[] = "agent-board-model:round";
+#else
+constexpr char kModelMarker[] = "agent-board-model:square";
+#endif
 constexpr int16_t kCenter = kWidth / 2;
 constexpr PanelBounds kContentBounds(kWidth, kRound);
 constexpr int8_t kDisplayCs = 12;
@@ -567,6 +573,8 @@ uint8_t homeStatus(const TeamCounts &counts) {
 }
 
 constexpr Placement kHomeFace{240, 243, 12};
+const char *connectionStage();
+const char *drawnHomeStage = "";
 
 void drawHome(uint32_t now) {
   if (!liveMode) {
@@ -574,7 +582,9 @@ void drawHome(uint32_t now) {
     printAt(linkedBefore || wifiConfigured ? "Offline" : "Waiting",
             kCenter, panelY(112), 5, kMuted);
     drawFace(animationFrame(now, 0, motion::kCount - 1, 0), kHomeFace);
-    printAt("Hold BOOT for Wi-Fi", kCenter, panelY(403), 2, kMuted);
+    // Show where a configured board is stuck without opening the connection screen.
+    drawnHomeStage = wifiConfigured ? connectionStage() : "Hold BOOT for Wi-Fi";
+    printAt(drawnHomeStage, kCenter, panelY(403), 2, kMuted);
     return;
   }
   const auto counts = teamCounts();
@@ -722,6 +732,11 @@ void noteCompletion() {
   drawStatus();
 }
 
+// The approval that last lit the screen. Kept across a dropped link so the same
+// pending request does not wake the screen again after a reconnect.
+uint32_t wokenPriority = 0;
+uint16_t knownAttention = 0;
+
 void wakeForAttention() {
   if (screenLit || !displayPower.lit(time(nullptr))) return;
   alertWakeAt = millis();
@@ -795,7 +810,9 @@ bool applyRoster(const char *frame) {
   }
   liveMode = rosterMode = true;
   linkedBefore = true;
-  if (roster.priority() && roster.priority() != oldPriority) wakeForAttention();
+  if (roster.priority() && roster.priority() != oldPriority && roster.priority() != wokenPriority)
+    wakeForAttention();
+  wokenPriority = roster.priority();
   applyCard();
   if (repaint || rosterChanged || oldIndex != roster.index() ||
       oldBadge != activeBadge || oldStatus != activeStatus || oldPortrait != activePortrait) {
@@ -838,7 +855,8 @@ bool applyOverview(const char *frame) {
   if (!next.read(frame)) return false;
   if (next == overview) return true;
   if (overview.available && next.complete > overview.complete) noteCompletion();
-  if (next.attention > overview.attention) wakeForAttention();
+  if (next.attention > overview.attention && next.attention > knownAttention) wakeForAttention();
+  knownAttention = next.attention;
   overview = next;
   drawStatus();
   return true;
@@ -1513,6 +1531,8 @@ void loop() {
       Serial.println("PRIORITY V1");
     } else if (input == 'm') {
       Serial.printf("MOTION V1 %s frame=%u\n", motionBuffers && decodedFrame != UINT16_MAX ? "OK" : "WAIT", drawnFrame);
+    } else if (input == 'f') {
+      Serial.printf("FIRMWARE %s update=%s\n", kModelMarker, remote::installedUpdate());
     } else if (input == 'z') {
       const auto wifi = remote::linkStatus();
       Serial.printf("WIFI LINK config=%u assoc=%u ip=%u sntp=%u reason=%u http=%d\n",
@@ -1580,6 +1600,25 @@ void loop() {
       (lastConnectionWireless != (wifiLive || bleLive) || strcmp(lastConnectionStage, connectionStage()) != 0))
     drawConnectionPanel();
   remote::reportView(visibleView());
+  static uint8_t shownUpdate = 0;
+  static bool shownUpdateLit = false;
+  const uint8_t updating = remote::updateState();
+  if (updating != shownUpdate || (updating && screenLit != shownUpdateLit)) {
+    shownUpdate = updating;
+    shownUpdateLit = screenLit;
+    if (!updating) drawStatus();
+    else if (displayReady && screenLit) {
+      display.fillScreen(kBackground);
+      printCentered(updating == 2 ? "RESTARTING" : "UPDATING", 190, 5, kWhite);
+      printCentered("Keep power connected", 284, 2, kMuted);
+    }
+  }
+  if (updating) {
+    delay(2);
+    return;
+  }
+  if (!liveMode && page == BoardView::Home && contentVisible() && wifiConfigured &&
+      drawnHomeStage != connectionStage()) drawStatus();
   redrawContent(now);
 
   delay(2);

@@ -3,6 +3,7 @@
 #include <HTTPClient.h>
 #include <NetworkClientSecure.h>
 #include <Preferences.h>
+#include <Update.h>
 #include <WebServer.h>
 #include <WiFi.h>
 #include <atomic>
@@ -50,6 +51,13 @@ std::atomic<int> httpStatus{0};
 std::atomic<uint16_t> lastWifiReason{0};
 std::atomic<uint32_t> wifiDisconnects{0};
 uint32_t bootId = 0;
+// MD5 of the last image installed over Wi-Fi ("-" before the first update), the image the
+// host is offering, and one that failed since boot so it is not retried in a loop.
+char installedFirmware[33] = "-";
+char offeredFirmware[33] = {};
+char failedFirmware[33] = {};
+size_t offeredSize = 0;
+std::atomic<uint8_t> updating{0};
 unsigned resetReason = 0;
 std::atomic<uint32_t> requestFailures{0};
 std::atomic<int> lastRequestError{0};
@@ -144,8 +152,9 @@ void poll(const char *previous, uint32_t selected) {
   request.setConnectTimeout(4500);
   request.setTimeout(4500);
   if (!request.begin(tls, settings.url)) return;
-  const char *headers[] = {"ETag"};
-  request.collectHeaders(headers, 1);
+  const char *headers[] = {"ETag", "X-Firmware"};
+  request.collectHeaders(headers, 2);
+  request.addHeader("X-Board-Firmware", installedFirmware);
   request.addHeader("Authorization", String("Bearer ") + settings.token);
   request.addHeader("X-Board-Buttons", "3");
   request.addHeader("X-Board-Touch", "4");
@@ -181,6 +190,16 @@ void poll(const char *previous, uint32_t selected) {
     char description[80];
     lastTlsError = status < 0 ? tls.lastError(description, sizeof(description)) : 0;
   }
+  const String offer = request.header("X-Firmware");
+  if ((status == 200 || status == 304) && offer.length() > 33 && offer[32] == ',' && isHex(offer.c_str(), 32) &&
+      strncmp(offer.c_str(), installedFirmware, 32) != 0 && strncmp(offer.c_str(), failedFirmware, 32) != 0) {
+    const long size = atol(offer.c_str() + 33);
+    if (size > 0) {
+      memcpy(offeredFirmware, offer.c_str(), 32);
+      offeredFirmware[32] = '\0';
+      offeredSize = static_cast<size_t>(size);
+    }
+  }
   const String revision = request.header("ETag");
   if (revision.length() != 34 || revision[0] != '"' || revision[33] != '"' ||
       !isHex(revision.c_str() + 1, 32)) return;
@@ -199,6 +218,45 @@ void poll(const char *previous, uint32_t selected) {
         (request.getSize() >= 0 && read != request.getSize()) ||
         xQueueSend(incoming, &packet, 0) != pdTRUE) free(packet.frames);
   }
+}
+
+// Download the offered image over the same authenticated HTTPS route, verify its size and
+// MD5, and restart into it. A failure leaves the running firmware untouched.
+void installUpdate() {
+  char md5[33];
+  memcpy(md5, offeredFirmware, sizeof(md5));
+  const size_t size = offeredSize;
+  offeredFirmware[0] = '\0';
+  updating.store(1);
+  bool installed = false;
+  {
+    NetworkClientSecure tls;
+    tls.setCACert(kFunnelRoots);
+    tls.setHandshakeTimeout(5);
+    HTTPClient request;
+    request.setConnectTimeout(4500);
+    request.setTimeout(8000);
+    if (request.begin(tls, String(settings.url) + "/firmware")) {
+      request.addHeader("Authorization", String("Bearer ") + settings.token);
+      if (request.GET() == 200 && request.getSize() > 0 && static_cast<size_t>(request.getSize()) == size &&
+          Update.begin(size) && Update.setMD5(md5)) {
+        installed = Update.writeStream(*request.getStreamPtr()) == size && Update.end();
+        if (!installed) Update.abort();
+      }
+      request.end();
+    }
+  }
+  if (installed) {
+    Preferences values;
+    if (values.begin(kNamespace, false)) values.putString("fw-md5", md5);
+    values.end();
+    updating.store(2);
+    delay(1500);
+    ESP.restart();
+  }
+  memcpy(failedFirmware, md5, sizeof(failedFirmware));
+  ++requestFailures;
+  updating.store(0);
 }
 
 void worker(void *) {
@@ -234,6 +292,13 @@ void worker(void *) {
     if (!usb && !provisioning.load() && uxQueueMessagesWaiting(incoming) == 0 &&
         WiFi.status() == WL_CONNECTED && time(nullptr) > 1700000000)
       poll(previous, selected);
+    if (offeredFirmware[0]) {
+      portENTER_CRITICAL(&lock);
+      usb = usbActive;
+      portEXIT_CRITICAL(&lock);
+      if (usb) offeredFirmware[0] = '\0';
+      else installUpdate();
+    }
     delay(kPollMs);
   }
 }
@@ -309,6 +374,8 @@ bool begin() {
   settings.url[sizeof(settings.url) - 1] = '\0';
   settings.token[sizeof(settings.token) - 1] = '\0';
   if (!valid(settings)) return false;
+  values.getString("fw-md5", installedFirmware, sizeof(installedFirmware));
+  if (strlen(installedFirmware) != 32 || !isHex(installedFirmware, 32)) strlcpy(installedFirmware, "-", sizeof(installedFirmware));
   // Install once, before Wi-Fi authentication and the HTTPS worker use Mbed TLS.
   if (psramFound()) mbedtls_platform_set_calloc_free(tlsCalloc, heap_caps_free);
   bootId = esp_random();
@@ -325,6 +392,9 @@ LinkStatus linkStatus() {
   return {httpStatus.load(), disconnectReason.load(), associated.load(),
           incoming && WiFi.status() == WL_CONNECTED, networkTime.load()};
 }
+
+uint8_t updateState() { return updating.load(); }
+const char *installedUpdate() { return installedFirmware; }
 
 void printDiagnostics(Print &output) {
   output.printf("NET CHECK http=%d tls=%d failures=%lu heap=%lu largest=%lu ip=%s dns=%s\n",

@@ -153,6 +153,7 @@ class BoardView {
     this.artFile = $(".art-file", this.root);
     this.artSave = $(".art-save", this.root);
     this.artReset = $(".art-reset", this.root);
+    this.artUndo = $(".art-undo", this.root);
     this.artCanvas = $(".art-preview", this.root);
     for (const actor of BoardMotion.actors) this.artSlot.add(new Option(actor.toUpperCase(), actor));
     this.artSlot.addEventListener("change", () => {
@@ -164,6 +165,7 @@ class BoardView {
     this.artFile.addEventListener("change", () => this.previewPortrait());
     this.artSave.addEventListener("click", () => this.savePortrait(this.artDraft?.pixels));
     this.artReset.addEventListener("click", () => this.savePortrait(null));
+    this.artUndo.addEventListener("click", () => this.savePortrait(null, true));
     this.rotationField = $(".rotation-angle", this.root);
     this.rotationSave = $(".rotation-save", this.root);
     this.rotationField.addEventListener("change", () => this.paint());
@@ -498,6 +500,16 @@ class BoardView {
     $(".signal", this.root).textContent = Number.isFinite(data.rssi) ? `${data.rssi} dBm` : "";
     $(".method", this.root).textContent = methodLabel(data.method) || (data.lastMethod ? methodLabel(data.lastMethod) + boardText(" · 마지막") : boardText("미연결"));
     $(".seen", this.root).textContent = lastResponse(data.lastSeen);
+    const firmware = data.firmware || {};
+    const restarts = {power:"전원 켜짐", software:"설정 또는 업데이트 후 재시작", crash:"오류로 재시작",
+      watchdog:"응답 없음으로 재시작", brownout:"전압 부족으로 재시작", other:"기타"};
+    $(".restart-fact", this.root).hidden = !firmware.restart;
+    $(".restart", this.root).textContent = firmware.restart ? boardText(restarts[firmware.restart]) : "";
+    $(".firmware-fact", this.root).hidden = !firmware.staged;
+    $(".firmware", this.root).textContent = !firmware.staged ? ""
+      : firmware.installed ? boardPhrase`${firmware.staged} 설치됨`
+      : firmware.supported ? boardPhrase`${firmware.staged} 전송 중`
+      : boardPhrase`${firmware.staged} 대기 · Wi-Fi 연결과 새 펌웨어 필요`;
     const dirty = !exact(this.draft,this.saved);
     const applied = $(".applied", this.root);
     applied.dataset.state = dirty || (data.saved && !data.applied) ? "pending" : data.applied ? "applied" : "";
@@ -552,6 +564,7 @@ class BoardView {
     BoardPortraits.attach(this.artCanvas, slot, "ready", this.artDraft?.pixels || saved);
     this.artSave.disabled = !latest || this.artBusy || !this.artDraft;
     this.artReset.disabled = !latest || this.artBusy || !saved;
+    this.artUndo.disabled = !latest || this.artBusy || !(this.data.artUndo || []).includes(slot);
     $(".art-state", this.root).textContent = this.artMessage
       || (this.data.method && this.data.displayVersion < 4
         ? boardText("이미지 적용에는 새 보드 펌웨어가 필요해요.")
@@ -576,17 +589,17 @@ class BoardView {
     }
     this.paintArt();
   }
-  async savePortrait(pixels) {
+  async savePortrait(pixels, undo = false) {
     if (pixels === undefined || this.artBusy) return;
     this.artBusy = true;
     this.artMessage = "";
     this.artSlot.disabled = this.artFile.disabled = true;
     this.paintArt();
     try {
-      await this.requestPower("portrait", {name:this.artSlot.value, pixels});
+      await this.requestPower("portrait", undo ? {name:this.artSlot.value, undo:true} : {name:this.artSlot.value, pixels});
       this.artFile.value = "";
       this.artDraft = null;
-      notice(boardText(pixels === null ? "기본 이미지가 적용됐어요." : "이미지를 저장했어요."));
+      notice(boardText(undo ? "이전 이미지로 되돌렸어요." : pixels === null ? "기본 이미지가 적용됐어요." : "이미지를 저장했어요."));
       await refresh();
     } catch (error) {
       this.artMessage = boardText(error.message || "이미지를 저장하지 못했어요.");

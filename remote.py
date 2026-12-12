@@ -24,6 +24,7 @@ import button_mapping
 import connection_log
 import custom_art
 import display_power
+import firmware_update
 import screen_layout
 import touch_mapping
 import wifi_setup
@@ -231,6 +232,8 @@ class State:
                     "viewVersion": active.get("viewVersion", 0) if recent or usb_recent else 0,
                     "overview": overview if recent or usb_recent else None,
                     "art": art,
+                    "firmware": firmware_update.status(self.state_dir, board, wifi),
+                    "artUndo": sorted(custom_art.history(self.state_dir, board)),
                     "artApplied": bool(active.get("displayVersion", 0) >= 4 and
                                        (wifi_applied or usb_active) and active.get("art") == art),
                     "cards": cards or ([{
@@ -539,7 +542,7 @@ class ExternalAdmin(Admin):
 
 class Device(Handler):
     def do_GET(self):
-        match = re.fullmatch(r"/v1/board/(square|round)", self.path)
+        match = re.fullmatch(r"/v1/board/(square|round)(/firmware)?", self.path)
         if not match:
             self.send(404)
             return
@@ -551,6 +554,14 @@ class Device(Handler):
             supplied.encode(), ("Bearer " + key).encode()
         ):
             self.send(401)
+            return
+        if match[2]:
+            try:
+                image = firmware_update.path(state.state_dir, board).read_bytes()
+            except OSError:
+                self.send(404)
+                return
+            self.send(200, image, "application/octet-stream")
             return
         try:
             selected = int(self.headers.get("X-Board-Selected", "0"))
@@ -573,6 +584,9 @@ class Device(Handler):
         screen = display_power.device_report(self.headers.get("X-Board-Display", ""))
         supports_display = bool(screen)
         display_version = {"2": 2, "3": 3, "4": 4}.get(self.headers.get("X-Board-Display-Version"), 1) if supports_display else 0
+        reported_firmware = self.headers.get("X-Board-Firmware")
+        if reported_firmware is not None and not firmware_update.REPORT.fullmatch(reported_firmware):
+            reported_firmware = None
         try:
             with state.lock:
                 display_power.sync_rotation(state.state_dir, board, screen)
@@ -595,14 +609,18 @@ class Device(Handler):
                     "art": custom_art.load(state.state_dir, board) if display_version >= 4 else None,
                     "screen": screen,
                     "link": connection_log.decode_link(self.headers.get("X-Board-Link")),
+                    "firmware": reported_firmware,
                     "view": view,
                     "viewVersion": view_version,
                 }
         except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError):
             self.send(503)
             return
-        self.send(304 if applied == revision else 200, b"" if applied == revision else packet,
-                  headers=(("ETag", revision),))
+        headers = [("ETag", revision)]
+        update = firmware_update.offer(state.state_dir, board, reported_firmware)
+        if update:
+            headers.append(("X-Firmware", update))
+        self.send(304 if applied == revision else 200, b"" if applied == revision else packet, headers=headers)
 
 
 def main():

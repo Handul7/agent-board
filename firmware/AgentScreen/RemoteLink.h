@@ -22,6 +22,10 @@ struct LinkStatus {
 bool begin();
 LinkStatus linkStatus();
 void printDiagnostics(Print &output);
+// 0: idle, 1: downloading a firmware update, 2: installed and about to restart.
+uint8_t updateState();
+// MD5 of the last image installed over Wi-Fi, or "-".
+const char *installedUpdate();
 bool save(char *frame);
 void watchUsb(bool active);
 bool receive(Packet &packet);

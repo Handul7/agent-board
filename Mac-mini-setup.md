@@ -78,6 +78,16 @@ python3 remote_setup.py rotate-token square   # 원형은 round
 
 보드를 잃어버렸다면 `--revoke`를 붙여 Mac의 토큰만 바꿉니다. 이전 토큰은 바로 거부되고, 그 보드는 Wi-Fi 등록(`pair-square`/`pair-round`)을 다시 해야 연결됩니다. 새 토큰을 받으려면 이 변경이 들어간 펌웨어가 필요합니다.
 
+## Wi-Fi로 펌웨어 업데이트
+
+Wi-Fi 업데이트를 지원하는 펌웨어를 USB로 한 번 올린 뒤에는, 새 빌드를 케이블 없이 보낼 수 있습니다.
+
+```sh
+python3 remote_setup.py ota square <빌드 폴더>/AgentScreen.ino.bin   # 원형은 round
+```
+
+Mac이 모델에 맞는 이미지인지 확인하고, Wi-Fi로 연결된 보드가 다음 응답 때 내려받아 검증한 뒤 재시작합니다. 보드에는 **UPDATING**이 표시됩니다. 전원을 연결해 두세요. 진행 상태와 마지막 재시작 원인은 대시보드의 **연결 세부 정보**에서 확인합니다. 빌드 방법과 주의 사항은 [펌웨어 가이드](docs/firmware.md#update-over-wi-fi)를 참고하세요.
+
 ## 에이전트 연동 추가
 
 OpenClaw 외의 도구(Hermes, Orca 등)는 [`agent_sources.py`](agent_sources.py)에 어댑터를 추가해 연결합니다. 방법은 [연동 가이드](docs/integrations.md)를 참고하세요.

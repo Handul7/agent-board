@@ -48,6 +48,7 @@ Use [the custom portrait guide](docs/portraits.md) to browse the built-in images
 
 - Remote dashboard through Cloudflare Access: run `python3 remote_setup.py cloudflare --team … --aud … --origin … --user …` so the dashboard verifies the Access JWT signature itself instead of relying on headers. Details are in the [Mac mini guide](Mac-mini-setup.md#cloudflare에서-개인-대시보드-열기).
 - Lost or shared a board: `python3 remote_setup.py rotate-token square` (or `round`) issues a new board token over USB. Add `--revoke` to disable the old token without the board.
+- After one USB upload of current firmware, later builds install over Wi-Fi: `python3 remote_setup.py ota square path/to/AgentScreen.ino.bin`. See the [firmware guide](docs/firmware.md#update-over-wi-fi).
 - Other agent tools connect through adapters in `agent_sources.py`. See the [integration guide](docs/integrations.md).
 
 ## Development
