@@ -31,7 +31,10 @@ def check(board, image):
 
 
 def stage(state_dir, board, source):
-    image = source.read_bytes()
+    return stage_bytes(state_dir, board, source.read_bytes())
+
+
+def stage_bytes(state_dir, board, image):
     check(board, image)
     state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     install.write_atomic(path(state_dir, board), image)
@@ -65,13 +68,36 @@ def offer(state_dir, board, reported):
     return f'{info["md5"]},{info["size"]}'
 
 
+BUILD = re.compile(r"[A-Z][a-z]{2} [ 0-9]\d \d{4} \d{2}:\d{2}:\d{2}")
+NET = re.compile(r"(\d{1,10}),(\d{1,10}),(\d{1,10}),(\d{1,6})")
+
+
+def decode_build(value):
+    """The firmware's compile time (__DATE__ __TIME__), or None."""
+    return " ".join(value.split()) if isinstance(value, str) and BUILD.fullmatch(value) else None
+
+
+def decode_net(value):
+    match = NET.fullmatch(value or "")
+    if not match:
+        return None
+    polls, handshakes, uptime, heap = map(int, match.groups())
+    return {"polls": polls, "handshakes": handshakes, "uptime": uptime, "heapKb": heap}
+
+
 def status(state_dir, board, heartbeat):
     info = staged(state_dir, board)
     reported = heartbeat.get("firmware")
     link = heartbeat.get("link") or {}
     return {
         "staged": info["md5"][:8] if info else None,
+        "stagedSize": info["size"] if info else None,
+        "maxSize": SLOT_BYTES.get(board),
         "supported": reported is not None,
         "installed": bool(info and reported == info["md5"]),
         "restart": RESTARTS.get(link.get("reset"), "other") if link else None,
+        "build": heartbeat.get("build"),
+        "net": heartbeat.get("net"),
+        "wifiDrops": link.get("wifi_disconnects") if link else None,
+        "requestFailures": link.get("request_failures") if link else None,
     }

@@ -365,11 +365,39 @@ class Admin(Handler):
         else:
             self.send(404)
 
+    def upload_firmware(self, board):
+        state = self.server.state
+        if state.demo:
+            self.send_json(403, {"error": "예시 화면에서는 펌웨어를 보낼 수 없어요."})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = 0
+        limit = firmware_update.SLOT_BYTES[board]
+        if self.headers.get_content_type() != "application/octet-stream" or not 0 < length <= limit:
+            self.send_json(400, {"error": "보드용 펌웨어 파일(AgentScreen.ino.bin)을 선택해 주세요."})
+            return
+        image = self.rfile.read(length)
+        try:
+            info = firmware_update.stage_bytes(state.state_dir, board, image)
+        except ValueError as error:
+            self.send_json(400, {"error": str(error)})
+            return
+        except OSError:
+            self.send_json(503, {"error": "펌웨어를 저장하지 못했어요."})
+            return
+        self.send_json(200, {"firmware": {"staged": info["md5"][:8], "size": info["size"]}})
+
     def do_POST(self):
-        match = re.fullmatch(r"/api/(layout|buttons|touch|power|portrait|rotation|screen|pairing|wifi|wifi-bluetooth|wifi-scan|ble-live)/(square|round)", self.path)
+        match = re.fullmatch(r"/api/(layout|buttons|touch|power|portrait|rotation|screen|pairing|wifi|wifi-bluetooth|wifi-scan|ble-live|firmware-clear)/(square|round)", self.path)
         origin = self.request_origin()
         if not origin or self.headers.get("Origin") != origin:
             self.send(403)
+            return
+        upload = re.fullmatch(r"/api/firmware/(square|round)", self.path)
+        if upload:
+            self.upload_firmware(upload[1])
             return
         if not match and self.path not in ("/api/alerts/read", "/api/hub-mode"):
             self.send(404)
@@ -394,6 +422,12 @@ class Admin(Handler):
                 self.send_json(200, setting)
                 return
             kind, board = match.groups()
+            if kind == "firmware-clear":
+                if setting != {}:
+                    raise ValueError("보드만 선택해 주세요.")
+                firmware_update.clear(state.state_dir, board)
+                self.send_json(200, {"firmware": None})
+                return
             if kind == "ble-live":
                 if not self.allow_local_setup or state.demo:
                     self.send_json(403, {"error": "이 Mac의 Chrome에서 BLE 작업 전송을 사용하세요."})
@@ -613,6 +647,8 @@ class Device(Handler):
                     "screen": screen,
                     "link": connection_log.decode_link(self.headers.get("X-Board-Link")),
                     "firmware": reported_firmware,
+                    "build": firmware_update.decode_build(self.headers.get("X-Board-Build")),
+                    "net": firmware_update.decode_net(self.headers.get("X-Board-Net")),
                     "view": view,
                     "viewVersion": view_version,
                 }

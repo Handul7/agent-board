@@ -1119,3 +1119,5 @@ summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 /* Keep the glyph at a consistent size inside the colored settings tiles. */
 .settings-switch .icon-tile { display: grid; place-items: center; flex: none; }
 .settings-switch .icon-tile .ui-icon { color: inherit; }
+.firmware-upload { display: grid; gap: 8px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line, #2a3446); }
+.firmware-upload .editor-actions { margin-top: 0; }

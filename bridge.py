@@ -184,6 +184,7 @@ def local_chats(codex_root, include_titles=False, links=None):
                     continue
                 names = [f"NULLIF({column}, '')" for column in ("name", "title") if column in cols]
                 title = ", COALESCE(" + ", ".join(names + ["''"]) + ")" if include_titles and names else ", ''"
+                started = next((column for column in ("created_at_ms", "created_at", "updated_at") if column in cols), "0")
                 visible = ["archived = 0", "COALESCE(source, '') NOT LIKE '%\"subagent\"%'"]
                 if "attached_thread_parent_id" in cols:
                     visible.append("attached_thread_parent_id IS NULL")
@@ -192,16 +193,30 @@ def local_chats(codex_root, include_titles=False, links=None):
                 recency = [key for key in ("recency_at_ms", "updated_at_ms") if key in cols]
                 order = ", ".join(recency + ["updated_at * 1000", "0"])
                 result = db.execute(
-                    f"SELECT id{title} FROM threads WHERE {' AND '.join(visible)} "
+                    f"SELECT id{title}, {started} FROM threads WHERE {' AND '.join(visible)} "
                     f"ORDER BY COALESCE({order}) DESC, id"
                 ).fetchall()
                 if links is not None:
                     links.update((identifier(session), f"codex://threads/{session}")
-                                 for session, _ in result if isinstance(session, str) and CHAT_ID.fullmatch(session))
-                return [(identifier(session), name) for session, name in result if session]
+                                 for session, *_ in result if isinstance(session, str) and CHAT_ID.fullmatch(session))
+                return [(identifier(session), name or (untitled(at) if include_titles else name))
+                        for session, name, at in result if session]
         except (OSError, sqlite3.Error):
             continue
     return None
+
+
+def untitled(started):
+    """Label for a chat that has no title yet, from when it started."""
+    try:
+        seconds = float(started)
+    except (TypeError, ValueError):
+        return "새 채팅"
+    if seconds > 1e11:  # Milliseconds.
+        seconds /= 1000
+    if seconds < 1e9:
+        return "새 채팅"
+    return time.strftime("새 채팅 · %m/%d %H:%M", time.localtime(seconds))
 
 
 def avatar_name(badge, portrait):

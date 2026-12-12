@@ -180,6 +180,13 @@ void poll(const char *previous, uint32_t selected) {
   const char *headers[] = {"ETag", "X-Firmware"};
   request.collectHeaders(headers, 2);
   request.addHeader("X-Board-Firmware", installedFirmware);
+  request.addHeader("X-Board-Build", __DATE__ " " __TIME__);
+  char netHeader[64];
+  snprintf(netHeader, sizeof(netHeader), "%lu,%lu,%lu,%lu",
+           static_cast<unsigned long>(pollCount.load()), static_cast<unsigned long>(tlsHandshakes.load()),
+           static_cast<unsigned long>(millis() / 1000),
+           static_cast<unsigned long>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1024));
+  request.addHeader("X-Board-Net", netHeader);
   request.addHeader("Authorization", String("Bearer ") + settings.token);
   request.addHeader("X-Board-Buttons", "3");
   request.addHeader("X-Board-Touch", "4");

@@ -92,6 +92,14 @@ function statusOf(data) {
   return data.lastSeen || data.lastMethod ? [boardText("오프라인"), "offline"] : [boardText("연결 대기"), "waiting"];
 }
 
+function uptimeLabel(seconds) {
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return boardPhrase`${minutes}분`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return boardPhrase`${hours}시간 ${minutes % 60}분`;
+  return boardPhrase`${Math.floor(hours / 24)}일 ${hours % 24}시간`;
+}
+
 class BoardView {
   constructor(id, config) {
     this.id = id;
@@ -124,6 +132,10 @@ class BoardView {
     $(".setup-wifi", this.root).addEventListener("click", () => this.openSettings("wifi", true));
     $(".setup-ble", this.root).addEventListener("click", () => this.openSettings("ble", true));
     $(".copy-summary", this.root).addEventListener("click", () => this.copySummary());
+    this.firmwareFile = $(".firmware-file", this.root);
+    this.firmwareFile.addEventListener("change", () => { this.firmwareMessage = ""; this.paintFirmware(); });
+    $(".firmware-send", this.root).addEventListener("click", () => this.sendFirmware());
+    $(".firmware-clear", this.root).addEventListener("click", () => this.clearFirmware());
     $(".edit-gestures", this.root).addEventListener("click", () => this.openSettings("touch", true));
     $(".try-gestures", this.root).addEventListener("click", () => {
       this.resetPreviewInput();
@@ -505,6 +517,18 @@ class BoardView {
       watchdog:"응답 없음으로 재시작", brownout:"전압 부족으로 재시작", other:"기타"};
     $(".restart-fact", this.root).hidden = !firmware.restart;
     $(".restart", this.root).textContent = firmware.restart ? boardText(restarts[firmware.restart]) : "";
+    const net = firmware.net;
+    const facts = {
+      build: firmware.build,
+      uptime: net ? uptimeLabel(net.uptime) : "",
+      reuse: net ? boardPhrase`요청 ${net.polls}회 · 새 연결 ${net.handshakes}회` : "",
+      drops: firmware.wifiDrops == null ? "" : boardPhrase`${firmware.wifiDrops}회 · ${firmware.requestFailures}회`,
+    };
+    for (const [key, value] of Object.entries(facts)) {
+      $(`.${key}-fact`, this.root).hidden = !value;
+      $(`.${key}`, this.root).textContent = value || "";
+    }
+    this.paintFirmware();
     $(".firmware-fact", this.root).hidden = !firmware.staged;
     $(".firmware", this.root).textContent = !firmware.staged ? ""
       : firmware.installed ? boardPhrase`${firmware.staged} 설치됨`
@@ -548,12 +572,75 @@ class BoardView {
     $(".setup-wifi", setup).hidden = demo || this.data.lastMethod === "ble";
     $(".setup-ble", setup).hidden = demo;
   }
+  paintFirmware() {
+    const firmware = this.data?.firmware || {};
+    const file = this.firmwareFile.files[0];
+    const live = latest && !latest.demo;
+    $(".firmware-upload", this.root).hidden = !live;
+    $(".firmware-send", this.root).disabled = !live || this.firmwareBusy || !file;
+    $(".firmware-clear", this.root).disabled = !live || this.firmwareBusy || !firmware.staged;
+    this.firmwareFile.disabled = this.firmwareBusy;
+    $(".firmware-state", this.root).textContent = this.firmwareMessage
+      || (this.firmwareBusy ? boardText("펌웨어를 올리고 있어요.")
+      : file ? boardPhrase`${file.name} · ${Math.round(file.size / 1024).toLocaleString()} KB`
+      : firmware.staged && !firmware.installed
+        ? boardText("보드가 Wi-Fi로 다음 응답할 때 설치하고 재시작해요. 전원을 연결해 두세요.")
+      : boardText("arduino-cli로 빌드한 AgentScreen.ino.bin을 고르세요. 이 보드 모델용인지 Mac이 확인해요."));
+  }
+  async sendFirmware() {
+    const file = this.firmwareFile.files[0];
+    if (!file || this.firmwareBusy) return;
+    const limit = this.data?.firmware?.maxSize;
+    if (limit && file.size > limit) {
+      this.firmwareMessage = boardText("이 보드의 앱 영역보다 큰 파일이에요.");
+      this.paintFirmware();
+      return;
+    }
+    this.firmwareBusy = true;
+    this.firmwareMessage = "";
+    this.paintFirmware();
+    try {
+      const response = await fetch(`/api/firmware/${this.id}`, {
+        method:"POST", headers:{"Content-Type":"application/octet-stream"}, body:file, redirect:"manual"
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || boardText("펌웨어를 보내지 못했어요."));
+      this.firmwareFile.value = "";
+      notice(boardPhrase`펌웨어 ${data.firmware.staged}을 준비했어요.`);
+      await refresh();
+    } catch (error) {
+      this.firmwareMessage = boardText(error.message);
+    } finally {
+      this.firmwareBusy = false;
+      this.paintFirmware();
+    }
+  }
+  async clearFirmware() {
+    if (this.firmwareBusy) return;
+    this.firmwareBusy = true;
+    try {
+      const response = await fetch(`/api/firmware-clear/${this.id}`, {
+        method:"POST", headers:{"Content-Type":"application/json"}, body:"{}"
+      });
+      if (!response.ok) throw new Error(boardText("대기 중인 펌웨어를 지우지 못했어요."));
+      notice(boardText("대기 중인 펌웨어를 지웠어요."));
+      await refresh();
+    } catch (error) {
+      this.firmwareMessage = error.message;
+    } finally {
+      this.firmwareBusy = false;
+      this.paintFirmware();
+    }
+  }
   async copySummary() {
     const data = this.data;
     const transport = methodLabel(data.method) || (data.lastMethod
       ? methodLabel(data.lastMethod) + boardText(" · 마지막") : boardText("미연결"));
     const report = [this.config.name,statusOf(data)[0],transport,
-      boardPhrase`응답 ${lastResponse(data.lastSeen)}`,data.applied ? boardText("레이아웃 적용 확인") : boardText("레이아웃 적용 미확인")].join(" · ");
+      boardPhrase`응답 ${lastResponse(data.lastSeen)}`,data.applied ? boardText("레이아웃 적용 확인") : boardText("레이아웃 적용 미확인"),
+      data.firmware?.build ? boardPhrase`빌드 ${data.firmware.build}` : "",
+      data.firmware?.net ? boardPhrase`요청 ${data.firmware.net.polls}회 · 새 연결 ${data.firmware.net.handshakes}회` : ""]
+      .filter(Boolean).join(" · ");
     try { await navigator.clipboard.writeText(report); notice(boardText("보드 상태 요약을 복사했어요.")); }
     catch { notice(boardText("이 브라우저에서 클립보드에 접근할 수 없습니다.")); }
   }
@@ -871,11 +958,11 @@ class BoardView {
   paintPreview() {
     const {cards, selected, screen, method, view, viewVersion, overview} = this.data;
     const design = this.previewMode === "design";
-    const angle = this.activeEditor === "rotation" ? Number(this.rotationField.value)
-      : design ? 0 : this.data.screen?.rotation ?? 0;
+    // The board turns its picture so it reads upright on the rotated device, so the live
+    // preview stays upright too. Only the rotation editor turns it, to show the direction.
+    const angle = this.activeEditor === "rotation" ? Number(this.rotationField.value) : 0;
     const dark = !design && screen?.screenOn === false;
     const disconnected = !design && !method;
-    // A dark or disconnected panel shows a status note, not the board's image: keep it upright.
     this.screen.style.rotate = `${dark || disconnected ? 0 : angle}deg`;
     const page = design ? this.previewPage : view || "agent";
     const index = design ? this.activeIndex() : Math.max(0, cards.findIndex(card => card.badge === selected));

@@ -408,7 +408,21 @@
             <div class="signal-fact" hidden><dt>Wi-Fi 신호</dt><dd class="signal"></dd></div>
             <div class="restart-fact" hidden><dt>마지막 재시작</dt><dd class="restart"></dd></div>
             <div class="firmware-fact" hidden><dt>펌웨어 업데이트</dt><dd class="firmware"></dd></div>
+            <div class="build-fact" hidden><dt>펌웨어 빌드</dt><dd class="build"></dd></div>
+            <div class="uptime-fact" hidden><dt>가동 시간</dt><dd class="uptime"></dd></div>
+            <div class="reuse-fact" hidden><dt>연결 재사용</dt><dd class="reuse"></dd></div>
+            <div class="drops-fact" hidden><dt>Wi-Fi 끊김 · 요청 실패</dt><dd class="drops"></dd></div>
           </dl>
+          <div class="firmware-upload">
+            <label class="art-upload">Wi-Fi로 보낼 펌웨어
+              <input class="firmware-file" type="file" accept=".bin,application/octet-stream">
+            </label>
+            <p class="hint firmware-state" role="status"></p>
+            <div class="editor-actions">
+              <button class="firmware-clear plain" type="button">대기 취소</button>
+              <button class="firmware-send primary" type="button">펌웨어 보내기</button>
+            </div>
+          </div>
           <button type="button" class="copy-summary plain"><span class="ui-icon icon-copy" aria-hidden="true"></span><span>상태 요약 복사</span></button>
         </details>
       </div>

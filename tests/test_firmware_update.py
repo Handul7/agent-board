@@ -97,3 +97,86 @@ class PortraitUndoTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BoardHealthTests(unittest.TestCase):
+    def test_decodes_build_and_network_headers(self):
+        self.assertEqual(firmware_update.decode_build("Dec 12 2026 22:40:01"), "Dec 12 2026 22:40:01")
+        self.assertEqual(firmware_update.decode_build("Dec  2 2026 09:05:00"), "Dec 2 2026 09:05:00")
+        self.assertIsNone(firmware_update.decode_build("<script>"))
+        self.assertEqual(firmware_update.decode_net("120,2,3600,118"),
+                         {"polls": 120, "handshakes": 2, "uptime": 3600, "heapKb": 118})
+        self.assertIsNone(firmware_update.decode_net("1,2,3"))
+        self.assertIsNone(firmware_update.decode_net(None))
+
+
+class UntitledChatTests(unittest.TestCase):
+    def test_labels_untitled_chats_with_their_start_time(self):
+        import bridge
+        import time
+        at = time.mktime((2026, 12, 12, 15, 4, 0, 0, 0, -1))
+        self.assertEqual(bridge.untitled(at), "새 채팅 · 12/12 15:04")
+        self.assertEqual(bridge.untitled(at * 1000), "새 채팅 · 12/12 15:04")
+        self.assertEqual(bridge.untitled(None), "새 채팅")
+        self.assertEqual(bridge.untitled(0), "새 채팅")
+
+    def test_local_chats_fill_missing_titles(self):
+        import bridge
+        import sqlite3
+        import time
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            db = sqlite3.connect(root / "state_1.sqlite")
+            db.execute("CREATE TABLE threads (id TEXT, title TEXT, archived INT, source TEXT, updated_at INT, created_at INT)")
+            now = int(time.time())
+            db.executemany("INSERT INTO threads VALUES (?,?,?,?,?,?)", [
+                ("a", "Named", 0, "cli", now, now - 10), ("b", "", 0, "cli", now - 5, now - 20)])
+            db.commit()
+            db.close()
+            chats = dict(bridge.local_chats(root, include_titles=True))
+            self.assertEqual(chats[bridge.identifier("a")], "Named")
+            self.assertTrue(chats[bridge.identifier("b")].startswith("새 채팅 · "))
+
+
+class FirmwareUploadTests(unittest.TestCase):
+    def setUp(self):
+        import threading
+        import remote
+        self.directory = tempfile.TemporaryDirectory()
+        state_dir = Path(self.directory.name)
+        self.state = remote.State(state_dir, state_dir / "codex", False)
+        self.server = remote.Server(0, remote.Admin, self.state)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.origin = f"http://127.0.0.1:{self.server.server_port}"
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.directory.cleanup()
+
+    def post(self, path, body, content_type="application/octet-stream", origin=None):
+        import http.client
+        import json
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
+        connection.request("POST", path, body=body, headers={
+            "Content-Type": content_type, "Origin": origin or self.origin,
+            "Host": f"127.0.0.1:{self.server.server_port}"})
+        response = connection.getresponse()
+        data = response.read()
+        connection.close()
+        return response.status, json.loads(data or b"{}")
+
+    def test_upload_stages_and_clear_removes(self):
+        status, data = self.post("/api/firmware/square", image())
+        self.assertEqual(status, 200)
+        self.assertEqual(data["firmware"]["staged"], hashlib.md5(image()).hexdigest()[:8])
+        self.assertIsNotNone(firmware_update.staged(self.state.state_dir, "square"))
+        status, _ = self.post("/api/firmware-clear/square", b"{}", "application/json")
+        self.assertEqual(status, 200)
+        self.assertIsNone(firmware_update.staged(self.state.state_dir, "square"))
+
+    def test_upload_rejects_wrong_model_type_and_origin(self):
+        self.assertEqual(self.post("/api/firmware/round", image())[0], 400)
+        self.assertEqual(self.post("/api/firmware/square", image(), "application/json")[0], 400)
+        self.assertEqual(self.post("/api/firmware/square", image(), origin="https://evil.example")[0], 403)
+        self.assertIsNone(firmware_update.staged(self.state.state_dir, "square"))
