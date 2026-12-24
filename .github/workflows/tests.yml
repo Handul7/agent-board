@@ -1,0 +1,65 @@
+name: tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: python3 -m unittest discover -s tests -t .
+      - run: for file in dashboard/*.js; do node --check "$file"; done
+
+  firmware:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [square, round]
+    env:
+      CLI_VERSION: 1.4.1
+      CLI_SHA256: 683cf2a6b8953e3d632e7e4512c36667839d2073349c4b6d312e4c67592359bd
+      CORE_VERSION: 3.3.10
+    steps:
+      - uses: actions/checkout@v6
+      # The Waveshare copy of the GFX Library compiles with this ESP32 core; upstream 1.6.4 does not.
+      - uses: actions/checkout@v6
+        with:
+          repository: waveshareteam/ESP32-S3-Touch-AMOLED-2.16
+          ref: dd4f388ac2744fe4abb0f7df08d87c35c09f3bf2
+          path: vendor
+          sparse-checkout: |
+            examples/arduino/libraries/GFX_Library_for_Arduino
+            examples/arduino/libraries/SensorLib
+      - name: Install Arduino CLI
+        run: |
+          curl -fsSL --retry 3 -o cli.tar.gz "https://github.com/arduino/arduino-cli/releases/download/v${CLI_VERSION}/arduino-cli_${CLI_VERSION}_Linux_64bit.tar.gz"
+          echo "$CLI_SHA256  cli.tar.gz" | sha256sum --check
+          mkdir -p "$HOME/bin"
+          tar -xzf cli.tar.gz -C "$HOME/bin" arduino-cli
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v5
+        with:
+          path: ~/.arduino15
+          key: esp32-core-${{ env.CORE_VERSION }}-cli-${{ env.CLI_VERSION }}
+      - name: Install the ESP32 core
+        run: |
+          url=https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index --additional-urls "$url"
+          arduino-cli core install "esp32:esp32@$CORE_VERSION" --additional-urls "$url"
+          rm -rf ~/.arduino15/staging
+      # arduino-cli fails the build when the image is larger than the board's app partition.
+      - run: firmware/build.sh ${{ matrix.board }} build --libraries vendor/examples/arduino/libraries
+      - uses: actions/upload-artifact@v7
+        with:
+          name: firmware-${{ matrix.board }}
+          path: build/AgentScreen.ino.bin
+          if-no-files-found: error
+          retention-days: 14
