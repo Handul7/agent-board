@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 import time
 import unittest
@@ -108,6 +109,20 @@ class CodexStateTests(unittest.TestCase):
                         (now - bridge.COMPLETE_SECONDS - 1, bridge.identifier("done")))
         self.db.commit()
         self.assertEqual(bridge.live_state_rows(self.db), [])
+
+    def test_chats_stay_visible_while_codex_is_idle(self):
+        root = Path(self.directory.name)
+        codex = sqlite3.connect(root / "state_5.sqlite")
+        codex.execute("PRAGMA journal_mode=WAL")
+        codex.execute("CREATE TABLE threads (id TEXT, title TEXT, archived INTEGER, source TEXT, updated_at INTEGER)")
+        codex.execute("INSERT INTO threads VALUES ('one', 'First', 0, 'cli', 1)")
+        codex.commit()
+        self.assertEqual([title for _, title in bridge.local_chats(root, include_titles=True)], ["First"])
+        codex.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        codex.close()
+        for suffix in ("-wal", "-shm"):  # Codex removes both on exit. Apple's SQLite keeps them.
+            (root / f"state_5.sqlite{suffix}").unlink(missing_ok=True)
+        self.assertEqual([title for _, title in bridge.local_chats(root, include_titles=True)], ["First"])
 
 
 if __name__ == "__main__":

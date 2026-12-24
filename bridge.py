@@ -172,13 +172,26 @@ def current_state(db):
     return next((state for state in (ATTENTION, WORKING, COMPLETE) if state in states), READY)
 
 
+def read_only(path):
+    """Open another app's database without writing to its folder.
+
+    A WAL database whose app has closed it has no -wal file, and SQLite cannot open it read-only
+    unless told that nothing is changing it.
+    """
+    path = path.resolve()
+    with path.open("rb") as stream:
+        wal = stream.read(20)[18:20] == b"\x02\x02"
+    idle = wal and not path.with_name(path.name + "-wal").exists()
+    return sqlite3.connect(path.as_uri() + "?mode=ro" + ("&immutable=1" if idle else ""), uri=True, timeout=0.25)
+
+
 def local_chats(codex_root, include_titles=False, links=None):
     # Read only the IDs and titles needed for the display.
     candidates = sorted(codex_root.glob("state_*.sqlite"), reverse=True)
     candidates += sorted((codex_root / "sqlite").glob("state_*.sqlite"), reverse=True)
     for path in candidates:
         try:
-            with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.25)) as db:
+            with closing(read_only(path)) as db:
                 cols = {col[1] for col in db.execute("PRAGMA table_info(threads)")}
                 if not {"id", "archived", "source", "updated_at"}.issubset(cols):
                     continue
