@@ -8,6 +8,7 @@ tool stays signed in where it runs, so this Mac needs no account or token for it
 import argparse
 from contextlib import closing
 import json
+import os
 from pathlib import Path
 import sqlite3
 import sys
@@ -25,6 +26,18 @@ CLAUDE_EVENTS = {
     "Elicitation": None, "ElicitationResult": None, "PostToolBatch": None,
     "Stop": None, "StopFailure": None, "Interrupt": None, "SessionEnd": None,
 }
+MUSE = "Muse"
+MUSE_QUESTIONS = "request_user_input"
+MUSE_EVENTS = {
+    "UserPromptSubmit": None, "PreToolUse": MUSE_QUESTIONS, "PermissionRequest": None,
+    "PostToolBatch": None, "Stop": None, "StopFailure": None, "SessionEnd": None,
+}
+ANTIGRAVITY = "Antigravity"
+# Its PreToolUse hook decides about permissions, so this app must not register one.
+ANTIGRAVITY_EVENTS = {"PreInvocation": None, "Stop": None}
+ANTIGRAVITY_IDLE = "CASCADE_RUN_STATUS_IDLE"
+ANTIGRAVITY_WAITING = 9  # CORTEX_STEP_STATUS_WAITING: an approval or a question.
+SETTLE_SECONDS = 5
 RESULT_SECONDS = 25
 WORKING_SECONDS = 2 * 60 * 60
 ATTENTION_SECONDS = 12 * 60 * 60
@@ -112,28 +125,24 @@ def claude_state(payload, state, pending):
     return "ready", None  # Interrupt
 
 
-def record_claude(db, payload, log_alert=True, now=None):
-    event, session = payload.get("hook_event_name"), payload.get("session_id")
-    if event not in CLAUDE_EVENTS or not isinstance(session, str) or not session:
-        return
-    if event == "PreToolUse" and payload.get("tool_name") not in CLAUDE_QUESTIONS.split("|"):
-        return
+def store(db, source, key, session, payload, step, title="", log_alert=True, now=None):
+    """Apply one event to a session. step(state, pending) returns the next pair."""
     now = time.time() if now is None else now
-    session = agent_hub.key("claude", session)
+    session = agent_hub.key(key, session)
     folder = payload.get("cwd")
-    folder = agent_hub.label(Path(folder).name, CLAUDE, 45) if isinstance(folder, str) else CLAUDE
-    title = agent_hub.label(payload.get("session_title"), "") or claude_title(payload.get("transcript_path"))
+    folder = agent_hub.label(Path(folder).name, source, 45) if isinstance(folder, str) else source
+    event = payload.get("hook_event_name") or payload.get("hookEventName")
     with db:
         db.execute("BEGIN IMMEDIATE")
         db.execute("""INSERT INTO agent_signals VALUES (?, ?, ?)
-            ON CONFLICT(source) DO UPDATE SET event=excluded.event, received=excluded.received""", (CLAUDE, event, now))
+            ON CONFLICT(source) DO UPDATE SET event=excluded.event, received=excluded.received""", (source, event, now))
         db.execute("DELETE FROM agent_reports WHERE updated < ?", (now - KEEP_SECONDS,))
         previous = db.execute("SELECT agent, title, state, pending, since FROM agent_reports WHERE source=? AND session=?",
-                              (CLAUDE, session)).fetchone()
+                              (source, session)).fetchone()
         agent, old_title, old_state, old_pending, since = previous or (folder, "", None, None, now)
-        state, pending = claude_state(payload, old_state, old_pending)
+        state, pending = step(old_state, old_pending)
         if state is None:
-            db.execute("DELETE FROM agent_reports WHERE source=? AND session=?", (CLAUDE, session))
+            db.execute("DELETE FROM agent_reports WHERE source=? AND session=?", (source, session))
             return
         title = title or old_title or agent
         changed = state != old_state or pending != old_pending
@@ -142,9 +151,126 @@ def record_claude(db, payload, log_alert=True, now=None):
         db.execute("""INSERT INTO agent_reports VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(source, session) DO UPDATE SET title=excluded.title, state=excluded.state,
             pending=excluded.pending, since=excluded.since, updated=excluded.updated""",
-            (CLAUDE, session, agent, title, state, pending, since, now))
+            (source, session, agent, title, state, pending, since, now))
         if log_alert and changed and state in ("attention", "complete", "failed"):
-            agent_hub.add_alert(db, agent_hub.key("claude", session, state, now), CLAUDE, session, state, title, now)
+            agent_hub.add_alert(db, agent_hub.key(key, session, state, now), source, session, state, title, now)
+
+
+def record_claude(db, payload, log_alert=True, now=None):
+    event, session = payload.get("hook_event_name"), payload.get("session_id")
+    if event not in CLAUDE_EVENTS or not isinstance(session, str) or not session:
+        return
+    if event == "PreToolUse" and payload.get("tool_name") not in CLAUDE_QUESTIONS.split("|"):
+        return
+    title = agent_hub.label(payload.get("session_title"), "") or claude_title(payload.get("transcript_path"))
+    store(db, CLAUDE, "claude", session, payload, lambda state, pending: claude_state(payload, state, pending),
+          title, log_alert, now)
+
+
+def record_muse(db, payload, log_alert=True, now=None, top_session=None):
+    """Muse Code sends Claude-shaped events. Its helpers have session IDs of their own.
+
+    Muse keeps the first prompt as the title of a session, so the folder name is shown instead.
+    """
+    event, sender = payload.get("hook_event_name"), payload.get("session_id")
+    if event not in MUSE_EVENTS or not isinstance(sender, str) or not sender:
+        return
+    if event == "PreToolUse" and payload.get("tool_name") != MUSE_QUESTIONS:
+        return
+    session = top_session or sender
+    if session != sender:
+        if event not in ("PreToolUse", "PermissionRequest", "PostToolBatch"):
+            return  # A helper that starts or ends does not start or end the user's turn.
+        payload = {**payload, "agent_id": sender}
+    store(db, MUSE, "muse", session, payload, lambda state, pending: claude_state(payload, state, pending),
+          log_alert=log_alert, now=now)
+
+
+def antigravity_state(payload, state, pending):
+    if payload["hookEventName"] == "PreInvocation":
+        return "working", None
+    reason = str(payload.get("terminationReason") or "")
+    if reason == "USER_CANCELED":
+        return "ready", None
+    if reason == "ERROR" or reason.startswith("MAX_"):
+        return "failed", None
+    return ("working" if payload.get("fullyIdle") is False else "complete"), None
+
+
+def record_antigravity(db, payload, log_alert=True, now=None):
+    event, session = payload.get("hookEventName"), payload.get("conversationId")
+    if event not in ANTIGRAVITY_EVENTS or not isinstance(session, str) or not session:
+        return
+    if payload.get("rootConversationId") not in (None, "", session):
+        return  # A helper conversation belongs to its root's turn.
+    folders = payload.get("workspacePaths")
+    if isinstance(folders, list) and folders:
+        payload = {**payload, "cwd": folders[0]}
+    store(db, ANTIGRAVITY, "antigravity", session, payload,
+          lambda state, pending: antigravity_state(payload, state, pending), log_alert=log_alert, now=now)
+
+
+def antigravity_conversations(home):
+    """Session key -> (title, idle, waiting) from Antigravity's own databases, opened read-only.
+
+    Its hooks do not cover approvals, questions or a cancelled turn. Only the title, the run status
+    and the step status are read. The app and the CLI each keep a folder.
+    """
+    found = {}
+    for index in sorted(home.glob("antigravity*/conversation_summaries.db")):
+        try:
+            with closing(agent_hub.read_only(index)) as db:
+                rows = db.execute("SELECT conversation_id, title, status, parent_conversation_id FROM conversation_summaries "
+                                  "ORDER BY last_modified_time DESC LIMIT 60").fetchall()
+        except (OSError, sqlite3.Error):
+            continue
+        busy = [(name, parent) for name, _, status, parent in rows if status != ANTIGRAVITY_IDLE]
+        for name, title, status, parent in rows:
+            # The index also lists conversations of the other folder, whose status may be old.
+            if parent or not (index.parent / "conversations" / f"{name}.db").is_file():
+                continue
+            idle = status == ANTIGRAVITY_IDLE
+            waiting = not idle and any(antigravity_waiting(index.parent / "conversations" / f"{other}.db")
+                                       for other, owner in busy if name in (other, owner))
+            found[agent_hub.key("antigravity", name)] = (agent_hub.label(title, ""), idle, waiting)
+    return found
+
+
+def antigravity_waiting(path):
+    try:
+        with closing(agent_hub.read_only(path)) as db:
+            steps = db.execute("SELECT status FROM steps ORDER BY idx DESC LIMIT 8").fetchall()
+    except (OSError, sqlite3.Error):
+        return False
+    return (ANTIGRAVITY_WAITING,) in steps
+
+
+def sync_antigravity(db, home, log_alert=True, now=None):
+    """Add what the hooks cannot tell to the turns that are still open."""
+    now = time.time() if now is None else now
+    rows = db.execute("SELECT session, title, state, updated FROM agent_reports WHERE source=? "
+                      "AND state IN ('working', 'attention')", (ANTIGRAVITY,)).fetchall()
+    if not rows:
+        return
+    conversations = antigravity_conversations(home)
+    for session, old_title, old_state, updated in rows:
+        if session not in conversations:
+            continue
+        title, idle, waiting = conversations[session]
+        state = "attention" if waiting else "working"
+        if idle:
+            # The status is written shortly after the hook runs, so give a new turn time to show up.
+            state = "ready" if now - updated > SETTLE_SECONDS else old_state
+        title = title or old_title
+        if (title, state) == (old_title, old_state):
+            continue
+        with db:
+            # A hook that arrived meanwhile is newer than what was read.
+            changed = db.execute("""UPDATE agent_reports SET title=?, since=CASE WHEN state=? THEN since ELSE ? END,
+                updated=CASE WHEN state=? THEN updated ELSE ? END, state=? WHERE source=? AND session=? AND updated=?""",
+                (title, state, now, state, now, state, ANTIGRAVITY, session, updated)).rowcount
+            if changed and log_alert and state == "attention" != old_state:
+                agent_hub.add_alert(db, agent_hub.key("antigravity", session, state, now), ANTIGRAVITY, session, state, title, now)
 
 
 def shown_state(state, since, updated, now):
@@ -178,15 +304,19 @@ def snapshot(state_dir, source, now=None):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--state-dir", type=Path, required=True)
-    parser.add_argument("source", choices=("claude",))
+    parser.add_argument("source", choices=("claude", "muse", "antigravity"))
     try:
         options = parser.parse_args()
         payload = json.load(sys.stdin)
         if isinstance(payload, dict):
             with closing(connect(options.state_dir)) as db:
-                record_claude(db, payload, log_alert=agent_hub.enabled(options.state_dir))
+                log_alert = agent_hub.enabled(options.state_dir)
+                if options.source == "muse":
+                    record_muse(db, payload, log_alert, top_session=os.environ.get("MUSE_SESSION_ID"))
+                else:
+                    {"claude": record_claude, "antigravity": record_antigravity}[options.source](db, payload, log_alert)
     except Exception:
-        pass  # A display problem must never affect the agent's turn. Print nothing: Claude reads stdout.
+        pass  # A display problem must never affect the agent's turn. Print nothing: the tools read stdout.
 
 
 if __name__ == "__main__":

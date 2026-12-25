@@ -76,39 +76,23 @@ def report_command(source):
     return shlex.join([RUNTIME, str(INSTALL_DIR / "agent_reports.py"), "--state-dir", str(STATE_DIR), source])
 
 
-def set_claude_hooks(destination, enabled=True):
-    """Add or remove only this app's hooks in Claude Code's settings. Returns True if the file changed."""
+def set_report_hooks(source, enabled=True):
+    """Add or remove only this app's hooks in an agent tool's settings. Returns True if the file changed."""
+    destination = source.settings
     original = destination.read_bytes() if destination.exists() else b"{}"
-    config = json.loads(original)
-    if not isinstance(config, dict) or not isinstance(config.setdefault("hooks", {}), dict):
-        raise RuntimeError("Claude Code 설정 파일의 형식을 확인해 주세요.")
-    hooks = config["hooks"]
-    before = json.dumps(config, sort_keys=True)
-    for event in list(hooks):
-        groups = []
-        for group in hooks[event]:
-            kept = [hook for hook in group.get("hooks", []) if not agent_sources.is_report_hook(hook, "claude")]
-            if len(kept) == len(group.get("hooks", [])):
-                groups.append(group)
-            elif kept:
-                groups.append({**group, "hooks": kept})
-        if groups or not hooks[event]:
-            hooks[event] = groups
-        else:
-            del hooks[event]
-    if enabled:
-        for event, matcher in agent_reports.CLAUDE_EVENTS.items():
-            group = {"hooks": [{"type": "command", "command": report_command("claude"), "timeout": 5}]}
-            hooks.setdefault(event, []).append({"matcher": matcher, **group} if matcher else group)
+    try:
+        config = json.loads(original.strip() or b"{}")
+        before = json.dumps(config, sort_keys=True)
+        source.configure(config, report_command(source.key) if enabled else None)
+    except (ValueError, TypeError, AttributeError) as error:
+        raise RuntimeError(f"{source.product} 설정 파일의 형식을 확인해 주세요.") from error
     if json.dumps(config, sort_keys=True) == before:
         return False
-    if not hooks:
-        del config["hooks"]
-    backup = STATE_DIR / "claude-settings.previous.json"
+    backup = STATE_DIR / f"{source.key}-settings.previous.json"
     if not backup.exists():
         write_atomic(backup, original)
     if destination.exists() and destination.read_bytes() != original:
-        raise RuntimeError("설정하는 동안 Claude Code 설정이 바뀌었어요. 다시 실행해 주세요.")
+        raise RuntimeError(f"설정하는 동안 {source.product} 설정이 바뀌었어요. 다시 실행해 주세요.")
     mode = destination.stat().st_mode & 0o777 if destination.exists() else 0o600
     write_atomic(destination, (json.dumps(config, indent=2, ensure_ascii=False) + "\n").encode(), mode)
     return True

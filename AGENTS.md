@@ -17,10 +17,10 @@ The owner runs the host on an always-on Mac mini. Boards connect over USB, BLE o
 | --- | --- |
 | `firmware/AgentScreen/` | Arduino firmware for both boards. `MotionFrames.h` is generated; never edit it by hand. |
 | `bridge.py` | Codex hook receiver, state database and the USB bridge to a board. |
-| `agent_sources.py`, `agent_hub.py` | Adapters for other agent tools (OpenClaw today) and the alert inbox. See `docs/integrations.md`. |
+| `agent_sources.py`, `agent_hub.py` | Adapters for other agent tools and the alert inbox. See `docs/integrations.md`. |
 | `remote.py` | Three loopback HTTP servers: local dashboard (8787), board endpoint (8788), remote dashboard (8789). |
 | `remote_setup.py`, `install.py` | macOS installer, Tailscale, Cloudflare, token and OTA commands. |
-| `agent_reports.py` | Hook receiver for agent tools (Claude Code). Must stay silent and never fail the agent's turn. |
+| `agent_reports.py` | Hook receiver for agent tools (Claude Code, Muse Code, Antigravity). Must stay silent and never fail the agent's turn. |
 | `access_jwt.py`, `firmware_update.py` | Cloudflare Access JWT verification and Wi-Fi firmware staging. |
 | `dashboard/` | Plain HTML/CSS/JS, no build step. Korean strings are the keys; add English to `i18n.js`. |
 | `tests/` | `unittest` suite. Needs no board, network or Codex. |

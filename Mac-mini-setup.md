@@ -90,6 +90,12 @@ Mac이 모델에 맞는 이미지인지 확인하고, Wi-Fi로 연결된 보드�
 
 ## 에이전트 연동 추가
 
-같은 Mac의 Claude Code는 `python3 remote_setup.py claude`로 연결합니다. 해제하려면 `--remove`를 붙이세요.
+같은 Mac의 에이전트는 아래 명령으로 연결합니다. 해제하려면 `--remove`를 붙이세요.
+
+```sh
+python3 remote_setup.py claude        # Claude Code
+python3 remote_setup.py muse          # muse 명령 (Muse 앱은 지원하지 않음)
+python3 remote_setup.py antigravity   # Antigravity 앱과 agy 명령
+```
 
 OpenClaw 외의 도구(Hermes, Orca 등)는 [`agent_sources.py`](agent_sources.py)에 어댑터를 추가해 연결합니다. 방법은 [연동 가이드](docs/integrations.md)를 참고하세요.

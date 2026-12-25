@@ -5,7 +5,7 @@
   const sourceStates = {connected:boardText("연결 확인"), partial:boardText("일부 연결"), offline:boardText("응답 없음"), setup:boardText("설정 대기"), waiting:boardText("신호 대기")};
   const hookSignals = {UserPromptSubmit:boardText("작업 시작"), PreToolUse:boardText("도구 실행"), PermissionRequest:boardText("승인 요청"),
     PostToolUse:boardText("도구 실행 완료"), Stop:boardText("작업 종료"), Interrupt:boardText("작업 중단"), SessionEnd:boardText("세션 종료"),
-    PostToolBatch:boardText("도구 실행 완료"), StopFailure:boardText("작업 실패"), Elicitation:boardText("입력 요청"), ElicitationResult:boardText("입력 완료")};
+    PostToolBatch:boardText("도구 실행 완료"), StopFailure:boardText("작업 실패"), PreInvocation:boardText("작업 중"), Elicitation:boardText("입력 요청"), ElicitationResult:boardText("입력 완료")};
   const pages = ["desk", "agents", "alerts", "boards"];
   const avatars = new Set(["RODI","JARVIS","YUL","LUDWIG","ANNE","ARGOS","DOTS"]);
   const dateFormat = new Intl.DateTimeFormat(boardLocale, {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"});
@@ -150,7 +150,7 @@
   function sourceDetails(name, source) {
     const lastSignal = formatTime(source.lastSignal);
     if (source.total) {
-      // Codex and Claude report through hooks. The other sources are polled.
+      // These sources report through hooks. The others are polled.
       const hooks = [[boardText("이벤트 훅"), boardPhrase`${source.registered} / ${source.total} 등록`]];
       if (name === "Codex") hooks.push([boardText("채팅 목록"), source.chatsAvailable ? boardText("읽기 확인") : boardText("읽기 대기")]);
       hooks.push([boardText("마지막 작업 신호"), lastSignal ? [lastSignal, hookSignals[source.event]].filter(Boolean).join(" · ") : boardText("수신 기록 없음")]);

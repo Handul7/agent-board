@@ -7,6 +7,7 @@ subclass Source, implement registered/sync/snapshot, and append it to SOURCES.
 See docs/integrations.md.
 """
 
+from contextlib import closing
 import os
 from pathlib import Path
 import shlex
@@ -69,23 +70,49 @@ class OpenClaw(Source):
         return details
 
 
-class ClaudeCode(Source):
-    """Claude Code reports its own states, so there is nothing to poll."""
-    name = agent_reports.CLAUDE
-    key = "claude"
-    board_slots = 4
+class HookSource(Source):
+    """A tool that runs agent_reports.py from its own hooks, so there is nothing to poll."""
+    product = ""       # Name for setup messages.
+    events = {}        # Hook event -> matcher.
 
     def __init__(self, settings=None):
-        self.settings = settings or claude_settings_path()
+        self.settings = settings or self.settings_path()
+
+    def settings_path(self):
+        raise NotImplementedError
+
+    def handlers(self, event):
+        """Hook handlers configured for an event."""
+        groups = agent_hub.read_json(self.settings).get("hooks")
+        groups = groups.get(event) if isinstance(groups, dict) else None
+        return [hook for group in groups or () if isinstance(group, dict) for hook in group.get("hooks") or ()]
 
     def hooks(self):
         """Events whose hook runs agent_reports.py."""
-        groups_by_event = agent_hub.read_json(self.settings).get("hooks")
-        groups_by_event = groups_by_event if isinstance(groups_by_event, dict) else {}
-        return [event for event in agent_reports.CLAUDE_EVENTS if any(
-            is_report_hook(hook, self.key)
-            for group in groups_by_event.get(event) or () if isinstance(group, dict)
-            for hook in group.get("hooks") or ())]
+        return [event for event in self.events if any(is_report_hook(hook, self.key) for hook in self.handlers(event))]
+
+    def configure(self, config, command):
+        """Put this app's hooks into the tool's settings, or take them out when command is None."""
+        hooks = config.setdefault("hooks", {})
+        if not isinstance(hooks, dict):
+            raise ValueError("hooks")
+        for event in list(hooks):
+            groups = []
+            for group in hooks[event]:
+                kept = [hook for hook in group.get("hooks", []) if not is_report_hook(hook, self.key)]
+                if len(kept) == len(group.get("hooks", [])):
+                    groups.append(group)
+                elif kept:
+                    groups.append({**group, "hooks": kept})
+            if groups or not hooks[event]:
+                hooks[event] = groups
+            else:
+                del hooks[event]
+        for event, matcher in self.events.items() if command else ():
+            group = {"hooks": [{"type": "command", "command": command, "timeout": 5}]}
+            hooks.setdefault(event, []).append({"matcher": matcher, **group} if matcher else group)
+        if not hooks:
+            del config["hooks"]
 
     def registered(self, state_dir):
         return bool(self.hooks())
@@ -97,13 +124,64 @@ class ClaudeCode(Source):
         return agent_reports.snapshot(state_dir, self.name)
 
     def connection(self, state_dir, snapshot):
-        hooks, total = len(self.hooks()), len(agent_reports.CLAUDE_EVENTS)
+        hooks, total = len(self.hooks()), len(self.events)
         return {"state": "partial" if 0 < hooks < total else snapshot["connection"], "registered": hooks,
                 "total": total, "lastSignal": snapshot.get("seen", 0), "event": snapshot.get("event")}
 
 
-def claude_settings_path():
-    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "settings.json"
+class ClaudeCode(HookSource):
+    name = agent_reports.CLAUDE
+    key = "claude"
+    product = "Claude Code"
+    board_slots = 4
+    events = agent_reports.CLAUDE_EVENTS
+
+    def settings_path(self):
+        return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "settings.json"
+
+
+class MuseCode(HookSource):
+    """The `muse` command. The Muse desktop app has no hooks."""
+    name = agent_reports.MUSE
+    key = "muse"
+    product = "Muse Code"
+    events = agent_reports.MUSE_EVENTS
+
+    def settings_path(self):
+        return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "muse" / "settings.json"
+
+    def configure(self, config, command):
+        if command:
+            config.setdefault("schema_version", 1)  # Muse refuses a settings file without it.
+        super().configure(config, command)
+
+
+class Antigravity(HookSource):
+    """The Antigravity app and the `agy` command share one hooks file."""
+    name = agent_reports.ANTIGRAVITY
+    key = "antigravity"
+    product = "Antigravity"
+    events = agent_reports.ANTIGRAVITY_EVENTS
+    group = "agent-board"
+    busy_seconds = 2
+    idle_seconds = 5  # Only reads this Mac's database, and only while a turn is open.
+
+    def settings_path(self):
+        return Path.home() / ".gemini" / "config" / "hooks.json"
+
+    def handlers(self, event):
+        group = agent_hub.read_json(self.settings).get(self.group)
+        handlers = group.get(event) if isinstance(group, dict) and group.get("enabled", True) else None
+        return handlers if isinstance(handlers, list) else []
+
+    def configure(self, config, command):
+        config.pop(self.group, None)
+        if command:
+            config[self.group] = {event: [{"type": "command", "command": command, "timeout": 5}] for event in self.events}
+
+    def sync(self, state_dir, open_db):
+        with closing(agent_reports.connect(state_dir)) as db:
+            agent_reports.sync_antigravity(db, self.settings.parent.parent)
 
 
 def is_report_hook(hook, key):
@@ -114,7 +192,8 @@ def is_report_hook(hook, key):
     return len(parts) > 2 and parts[-1] == key and Path(parts[1]).name == "agent_reports.py"
 
 
-SOURCES = (ClaudeCode(), OpenClaw())
+HOOK_SOURCES = (ClaudeCode(), MuseCode(), Antigravity())
+SOURCES = (*HOOK_SOURCES, OpenClaw())
 SETUP = {"connection": "setup", "tasks": []}
 
 

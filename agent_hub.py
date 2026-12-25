@@ -33,6 +33,19 @@ def read_json(path):
         return {}
 
 
+def read_only(path):
+    """Open another app's database without writing to its folder.
+
+    A WAL database whose app has closed it has no -wal file, and SQLite cannot open it read-only
+    unless told that nothing is changing it.
+    """
+    path = path.resolve()
+    with path.open("rb") as stream:
+        wal = stream.read(20)[18:20] == b"\x02\x02"
+    idle = wal and not path.with_name(path.name + "-wal").exists()
+    return sqlite3.connect(path.as_uri() + "?mode=ro" + ("&immutable=1" if idle else ""), uri=True, timeout=0.25)
+
+
 def enabled(state_dir):
     return read_json(state_dir / "hub-mode.json").get("enabled", True) is True
 

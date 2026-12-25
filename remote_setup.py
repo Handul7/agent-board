@@ -125,17 +125,16 @@ def setup(openclaw_cli=None):
         print("Codex 설정 → Hooks에서 AgentScreen 항목을 검토하고 신뢰로 표시하세요.")
 
 
-def connect_claude(remove=False):
-    settings = agent_sources.claude_settings_path()
+def connect_agent(source, remove=False):
     if not remove and not (install.INSTALL_DIR / "agent_reports.py").is_file():
         raise RuntimeError("install을 먼저 실행하세요.")
-    if not settings.parent.is_dir():
-        raise RuntimeError(f"Claude Code 설정 폴더({settings.parent})가 없습니다.")
-    changed = install.set_claude_hooks(settings, not remove)
+    if not source.settings.parent.is_dir():
+        raise RuntimeError(f"{source.product} 설정 폴더({source.settings.parent})가 없습니다.")
+    changed = install.set_report_hooks(source, not remove)
     if remove:
-        print("Claude Code 연결을 해제했습니다." if changed else "연결된 Claude Code 훅이 없습니다.")
+        print(f"{source.product} 연결을 해제했습니다." if changed else f"연결된 {source.product} 훅이 없습니다.")
     else:
-        print("Claude Code를 연결했습니다." if changed else "Claude Code가 이미 연결돼 있습니다.")
+        print(f"{source.product} 연결을 설정했습니다." if changed else f"{source.product} 연결이 이미 설정돼 있습니다.")
         print("실행 중이던 세션이 보이지 않으면 그 세션을 다시 여세요.")
 
 
@@ -260,8 +259,10 @@ def main():
     installer = commands.add_parser("install")
     installer.add_argument("--openclaw-cli", help="OpenClaw CLI 경로. PATH에서 발견되면 생략할 수 있습니다.")
     commands.add_parser("rollback")
-    claude = commands.add_parser("claude", help="이 Mac의 Claude Code 작업을 보드에 표시합니다.")
-    claude.add_argument("--remove", action="store_true", help="Claude Code 설정에서 이 앱의 훅만 지웁니다.")
+    agents = {source.key: source for source in agent_sources.HOOK_SOURCES}
+    for key, source in agents.items():
+        agent = commands.add_parser(key, help=f"이 Mac의 {source.product} 작업을 보드에 표시합니다.")
+        agent.add_argument("--remove", action="store_true", help=f"{source.product} 설정에서 이 앱의 훅만 지웁니다.")
     tunnel = commands.add_parser("tailscale")
     tunnel.add_argument("--cli", default=shutil.which("tailscale") or
                         "/Applications/Tailscale.app/Contents/MacOS/Tailscale")
@@ -292,8 +293,8 @@ def main():
         enable_tailscale(options.cli)
     elif options.command == "cloudflare":
         enable_cloudflare(options.team, options.aud, options.origin, options.user)
-    elif options.command == "claude":
-        connect_claude(options.remove)
+    elif options.command in agents:
+        connect_agent(agents[options.command], options.remove)
     elif options.command == "ota":
         stage_firmware(options.board, options.image, options.clear)
     elif options.command == "rotate-token":

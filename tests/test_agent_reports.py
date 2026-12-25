@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -117,6 +118,163 @@ class ClaudeReportTests(unittest.TestCase):
         self.assertEqual(self.alerts(), ["complete"])
 
 
+class MuseReportTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.state_dir = Path(directory.name)
+        self.now = 1_800_000_000
+
+    def send(self, event, sender="chat", **fields):
+        self.now += 1
+        with closing(agent_reports.connect(self.state_dir)) as db:
+            agent_reports.record_muse(db, {"hook_event_name": event, "session_id": sender, "cwd": "/Users/me/planet",
+                                           "transcript_path": None, **fields}, now=self.now, top_session="chat")
+        return [(task["title"], task["state"]) for task in
+                agent_reports.snapshot(self.state_dir, "Muse", self.now)["tasks"]]
+
+    def test_a_turn(self):
+        self.assertEqual(self.send("UserPromptSubmit", prompt="secret words"), [("planet", "working")])
+        self.assertEqual(self.send("PermissionRequest", tool_name="bash"), [("planet", "attention")])
+        self.assertEqual(self.send("PostToolBatch"), [("planet", "working")])
+        self.assertEqual(self.send("PreToolUse", tool_name="request_user_input"), [("planet", "attention")])
+        self.assertEqual(self.send("StopFailure", error="billing_error"), [("planet", "failed")])
+        self.assertEqual(self.send("SessionEnd"), [("planet", "failed")])
+        self.assertNotIn(b"secret words", (self.state_dir / "states.sqlite3").read_bytes())
+
+    def test_helpers_share_the_card_of_their_chat(self):
+        self.send("UserPromptSubmit")
+        self.assertEqual(self.send("PermissionRequest", "helper", tool_name="bash"), [("planet", "attention")])
+        self.assertEqual(self.send("PostToolBatch"), [("planet", "attention")])
+        self.assertEqual(self.send("PostToolBatch", "helper"), [("planet", "working")])
+        self.assertEqual(self.send("Stop", "helper"), [("planet", "working")])
+        self.assertEqual(self.send("Stop"), [("planet", "complete")])
+        self.assertEqual(self.send("PostToolBatch", "helper"), [("planet", "complete")])
+
+
+class AntigravityReportTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.state_dir = Path(directory.name)
+        self.home = self.state_dir / "gemini"
+        self.now = 1_800_000_000
+        for folder in ("antigravity", "antigravity-cli"):
+            (self.home / folder / "conversations").mkdir(parents=True)
+            with closing(sqlite3.connect(self.home / folder / "conversation_summaries.db")) as db, db:
+                db.execute("CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT, status TEXT, "
+                           "parent_conversation_id TEXT, last_modified_time TEXT)")
+
+    def conversation(self, name, status, step, parent="", folder="antigravity-cli", title="행성 고치기"):
+        with closing(sqlite3.connect(self.home / folder / "conversation_summaries.db")) as db, db:
+            db.execute("INSERT OR REPLACE INTO conversation_summaries VALUES (?,?,?,?,'2026')",
+                       (name, title, "CASCADE_RUN_STATUS_" + status, parent))
+        if step is not None:
+            with closing(sqlite3.connect(self.home / folder / "conversations" / f"{name}.db")) as db, db:
+                db.execute("CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, status INTEGER)")
+                db.execute("INSERT OR REPLACE INTO steps VALUES (1, ?)", (step,))
+
+    def send(self, event, name="chat", **fields):
+        self.now += 1
+        with closing(agent_reports.connect(self.state_dir)) as db:
+            agent_reports.record_antigravity(db, {"hookEventName": event, "conversationId": name, "cwd": "/elsewhere",
+                                                  "rootConversationId": "chat", "lastUserInput": "secret words",
+                                                  "workspacePaths": ["/Users/me/planet"], **fields}, now=self.now)
+        return self.tasks()
+
+    def sync(self, later=1):
+        self.now += later
+        with closing(agent_reports.connect(self.state_dir)) as db:
+            agent_reports.sync_antigravity(db, self.home, now=self.now)
+        return self.tasks()
+
+    def tasks(self):
+        return [(task["title"], task["state"]) for task in
+                agent_reports.snapshot(self.state_dir, "Antigravity", self.now)["tasks"]]
+
+    def alerts(self):
+        with closing(agent_reports.connect(self.state_dir)) as db:
+            return [row[0] for row in db.execute("SELECT kind FROM hub_alerts ORDER BY time")]
+
+    def test_a_turn_with_an_approval(self):
+        self.assertEqual(self.send("PreInvocation"), [("planet", "working")])
+        self.conversation("chat", "RUNNING", 9)
+        # The app's folder lists the same conversation with an old status.
+        self.conversation("chat", "IDLE", None, folder="antigravity", title="old")
+        self.assertEqual(self.sync(), [("행성 고치기", "attention")])
+        self.sync()
+        self.conversation("chat", "RUNNING", 2)
+        self.assertEqual(self.sync(), [("행성 고치기", "working")])
+        self.assertEqual(self.send("Stop", terminationReason="NO_TOOL_CALL", fullyIdle=True), [("행성 고치기", "complete")])
+        self.assertEqual(self.alerts(), ["attention", "complete"])
+        self.assertNotIn(b"secret words", (self.state_dir / "states.sqlite3").read_bytes())
+
+    def test_a_cancelled_turn_without_a_stop_event(self):
+        self.send("PreInvocation")
+        self.conversation("chat", "IDLE", 6)
+        self.assertEqual(self.sync(later=1)[0][1], "working")
+        self.assertEqual(self.sync(later=10)[0][1], "ready")
+        self.assertEqual(self.alerts(), [])
+
+    def test_helpers_belong_to_their_root(self):
+        self.send("PreInvocation")
+        self.assertEqual(len(self.send("PreInvocation", "helper")), 1)
+        self.assertEqual(self.send("Stop", "helper", terminationReason="NO_TOOL_CALL")[0][1], "working")
+        self.conversation("chat", "RUNNING", 3)
+        self.conversation("helper", "RUNNING", 9, parent="chat")
+        self.assertEqual(self.sync()[0][1], "attention")
+
+    def test_endings(self):
+        for fields, state in (({"terminationReason": "ERROR"}, "failed"), ({"terminationReason": "USER_CANCELED"}, "ready"),
+                              ({"terminationReason": "NO_TOOL_CALL", "fullyIdle": False}, "working")):
+            self.assertEqual(self.send("Stop", **fields)[0][1], state)
+
+    def test_an_unknown_database_leaves_the_hook_state(self):
+        self.send("PreInvocation")
+        (self.home / "antigravity-cli" / "conversation_summaries.db").write_bytes(b"something else")
+        self.assertEqual(self.sync(later=60), [("planet", "working")])
+
+
+class OtherHookSettingsTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.settings = Path(directory.name) / "settings.json"
+        self.state_dir, install.STATE_DIR = install.STATE_DIR, Path(directory.name) / "state"
+        install.STATE_DIR.mkdir()
+        self.addCleanup(setattr, install, "STATE_DIR", self.state_dir)
+
+    def test_connect_and_disconnect(self):
+        for source, mine in ((agent_sources.MuseCode(self.settings), {"schema_version": 1, "model": "x"}),
+                             (agent_sources.Antigravity(self.settings), {"lint": {"Stop": [{"command": "say done"}]}})):
+            self.settings.write_text(json.dumps(mine))
+            self.assertFalse(source.registered(None))
+            self.assertTrue(install.set_report_hooks(source))
+            self.assertFalse(install.set_report_hooks(source))
+            self.assertEqual(source.hooks(), list(source.events))
+            self.assertTrue(install.set_report_hooks(source, False))
+            self.assertEqual(json.loads(self.settings.read_text()), mine)
+
+    def test_a_missing_or_empty_file(self):
+        muse = agent_sources.MuseCode(self.settings)
+        install.set_report_hooks(muse)
+        self.assertEqual(json.loads(self.settings.read_text())["schema_version"], 1)
+        self.settings.write_text("")
+        self.assertTrue(install.set_report_hooks(agent_sources.Antigravity(self.settings)))
+        self.settings.write_text("[]")
+        with self.assertRaises(RuntimeError):
+            install.set_report_hooks(muse)
+
+    def test_antigravity_permissions_are_left_alone(self):
+        source = agent_sources.Antigravity(self.settings)
+        install.set_report_hooks(source)
+        self.assertNotIn("PreToolUse", self.settings.read_text())
+        config = json.loads(self.settings.read_text())
+        config["agent-board"]["enabled"] = False
+        self.settings.write_text(json.dumps(config))
+        self.assertFalse(source.registered(None))
+
+
 class ClaudeHookSettingsTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -130,20 +288,20 @@ class ClaudeHookSettingsTests(unittest.TestCase):
         self.settings.write_text(json.dumps(mine))
         source = agent_sources.ClaudeCode(self.settings)
         self.assertFalse(source.registered(None))
-        self.assertTrue(install.set_claude_hooks(self.settings))
-        self.assertFalse(install.set_claude_hooks(self.settings))
+        self.assertTrue(install.set_report_hooks(source))
+        self.assertFalse(install.set_report_hooks(source))
         self.assertEqual(source.connection(None, {"connection": "waiting"})["state"], "waiting")
         self.assertEqual(len(source.hooks()), len(agent_reports.CLAUDE_EVENTS))
         self.assertEqual(json.loads(self.settings.read_text())["hooks"]["Stop"][0], mine["hooks"]["Stop"][0])
-        self.assertTrue(install.set_claude_hooks(self.settings, False))
+        self.assertTrue(install.set_report_hooks(source, False))
         self.assertEqual(json.loads(self.settings.read_text()), mine)
 
     def test_a_missing_hook_is_partial(self):
-        install.set_claude_hooks(self.settings)
+        source = agent_sources.ClaudeCode(self.settings)
+        install.set_report_hooks(source)
         config = json.loads(self.settings.read_text())
         del config["hooks"]["Stop"]
         self.settings.write_text(json.dumps(config))
-        source = agent_sources.ClaudeCode(self.settings)
         self.assertEqual(source.connection(None, {"connection": "connected"})["state"], "partial")
 
 

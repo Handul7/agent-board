@@ -21,9 +21,32 @@ This adds hooks to `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.js
 - Up to four sessions can hold board cards. A session quiet for two hours is hidden; an approval stays for 12 hours.
 - Cloud sessions and sessions on other computers do not use this Mac's settings and are not shown.
 
+## Muse Code
+
+```sh
+python3 remote_setup.py muse            # add --remove to disconnect
+```
+
+This adds hooks to `~/.config/muse/settings.json` for the `muse` command. Start `muse` again afterwards.
+
+- The Muse desktop app has no hooks, so its chats are not shown.
+- The folder name is shown, because Muse uses your first prompt as a session's title.
+- Muse sends no event when you interrupt a turn. **Working** then stays until your next prompt or the end of the session, two hours at most.
+
+## Antigravity
+
+```sh
+python3 remote_setup.py antigravity     # add --remove to disconnect
+```
+
+This adds an `agent-board` entry to `~/.gemini/config/hooks.json`, which the Antigravity app and the `agy` command share.
+
+- The hooks report when a turn starts and ends. Approvals, questions, cancelled turns and titles come from Antigravity's own databases in `~/.gemini`, opened read-only while a turn is open. Only the title and the status fields are read. That format is not documented; if it changes, starts and ends still work.
+- No `PreToolUse` hook is added, because in Antigravity that hook decides about permissions.
+
 ## Adding an adapter
 
-A tool that can run a command on its events can report through `agent_reports.py`, like `ClaudeCode` in `agent_sources.py`. Poll a tool that cannot.
+A tool that can run a command on its events can report through `agent_reports.py`: subclass `HookSource` in `agent_sources.py`, like `ClaudeCode`. Poll a tool that cannot.
 
 1. Subclass `Source` and set:
    - `name`: shown in the dashboard and next to the character on the board. Use letters, digits, spaces or `-`, 16 characters at most.
@@ -45,3 +68,5 @@ Codex는 훅으로 상태를 보내고, 그 밖의 에이전트 도구는 `agent
 `Source`를 상속해 `name`, `key`, `board_slots`를 정하고 `registered`, `sync`, `snapshot`을 구현한 다음 `SOURCES`에 추가하세요. 작업 중이거나 승인 대기가 있으면 5초, 한가할 때는 20초 간격으로 조회합니다. `key`는 보드의 캐릭터 배정에 쓰이므로 한 번 정한 뒤에는 바꾸지 마세요. 참고 구현은 같은 파일의 `OpenClaw`입니다.
 
 같은 Mac의 Claude Code는 `python3 remote_setup.py claude`로 연결하고 `python3 remote_setup.py claude --remove`로 해제합니다. Claude Code 설정에 훅만 추가하므로 따로 로그인하거나 토큰을 넣지 않습니다. 저장하는 정보는 상태, 세션 제목, 폴더 이름, 시간이며 대화 내용은 저장하지 않습니다. 클라우드 세션과 다른 컴퓨터의 세션은 표시되지 않습니다.
+
+`python3 remote_setup.py muse`는 `muse` 명령(Muse Code)을, `python3 remote_setup.py antigravity`는 Antigravity 앱과 `agy` 명령을 연결합니다. 둘 다 `--remove`로 해제합니다. Muse 데스크톱 앱은 상태를 내보내는 기능이 없어 표시되지 않습니다. Antigravity의 승인 대기, 질문, 취소, 제목은 로컬 데이터베이스에서 상태와 제목만 읽기 전용으로 확인합니다.
