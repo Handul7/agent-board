@@ -42,6 +42,7 @@ python3 remote_setup.py antigravity     # add --remove to disconnect
 This adds an `agent-board` entry to `~/.gemini/config/hooks.json`, which the Antigravity app and the `agy` command share.
 
 - The hooks report when a turn starts and ends. Approvals, questions, cancelled turns and titles come from Antigravity's own databases in `~/.gemini`, opened read-only while a turn is open. Only the title and the status fields are read. That format is not documented; if it changes, starts and ends still work.
+- A turn that leaves work running in the background stays **Working** until that work ends. A single long step stays visible for up to 12 hours.
 - No `PreToolUse` hook is added, because in Antigravity that hook decides about permissions.
 
 ## Adding an adapter

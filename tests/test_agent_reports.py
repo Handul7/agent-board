@@ -1,15 +1,18 @@
+import io
 import json
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import closing, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 import agent_reports
 import agent_sources
 import install
+import remote_setup
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -116,6 +119,9 @@ class ClaudeReportTests(unittest.TestCase):
                                      "claude"], input=data, capture_output=True)
             self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
         self.assertEqual(self.alerts(), ["complete"])
+        result = subprocess.run([sys.executable, str(ROOT / "agent_reports.py"), "--state-dir", str(self.state_dir),
+                                 "unknown"], input=b"{}", capture_output=True)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
 
 
 class MuseReportTests(unittest.TestCase):
@@ -150,6 +156,10 @@ class MuseReportTests(unittest.TestCase):
         self.assertEqual(self.send("Stop", "helper"), [("planet", "working")])
         self.assertEqual(self.send("Stop"), [("planet", "complete")])
         self.assertEqual(self.send("PostToolBatch", "helper"), [("planet", "complete")])
+        self.assertEqual(self.send("PermissionRequest", "helper", tool_name="bash"), [("planet", "complete")])
+        self.send("UserPromptSubmit")
+        self.send("SessionEnd")
+        self.assertEqual(self.send("PostToolBatch", "helper"), [])
 
 
 class AntigravityReportTests(unittest.TestCase):
@@ -163,12 +173,12 @@ class AntigravityReportTests(unittest.TestCase):
             (self.home / folder / "conversations").mkdir(parents=True)
             with closing(sqlite3.connect(self.home / folder / "conversation_summaries.db")) as db, db:
                 db.execute("CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT, status TEXT, "
-                           "parent_conversation_id TEXT, last_modified_time TEXT)")
+                           "parent_conversation_id TEXT, last_modified_time TEXT, not_fully_idle INTEGER)")
 
-    def conversation(self, name, status, step, parent="", folder="antigravity-cli", title="행성 고치기"):
+    def conversation(self, name, status, step, parent="", folder="antigravity-cli", title="행성 고치기", background=0):
         with closing(sqlite3.connect(self.home / folder / "conversation_summaries.db")) as db, db:
-            db.execute("INSERT OR REPLACE INTO conversation_summaries VALUES (?,?,?,?,'2026')",
-                       (name, title, "CASCADE_RUN_STATUS_" + status, parent))
+            db.execute("INSERT OR REPLACE INTO conversation_summaries VALUES (?,?,?,?,'2026',?)",
+                       (name, title, "CASCADE_RUN_STATUS_" + status, parent, background))
         if step is not None:
             with closing(sqlite3.connect(self.home / folder / "conversations" / f"{name}.db")) as db, db:
                 db.execute("CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, status INTEGER)")
@@ -224,6 +234,39 @@ class AntigravityReportTests(unittest.TestCase):
         self.conversation("helper", "RUNNING", 9, parent="chat")
         self.assertEqual(self.sync()[0][1], "attention")
 
+    def test_a_waiting_helper_is_reported_once(self):
+        self.send("PreInvocation")
+        self.conversation("chat", "RUNNING", 3)
+        self.conversation("helper", "RUNNING", 9, parent="chat")
+        for _ in range(3):
+            self.assertEqual(self.sync()[0][1], "attention")
+            self.assertEqual(self.send("PreInvocation")[0][1], "attention")
+        self.assertEqual(self.alerts(), ["attention"])
+        self.conversation("helper", "RUNNING", 3, parent="chat")
+        self.assertEqual(self.sync()[0][1], "working")
+
+    def test_background_work_completes_later(self):
+        self.send("PreInvocation")
+        self.conversation("chat", "IDLE", 3, background=1)
+        self.send("Stop", terminationReason="NO_TOOL_CALL", fullyIdle=False)
+        self.assertEqual(self.sync(later=60)[0][1], "working")
+        self.conversation("helper", "RUNNING", 9, parent="chat")
+        self.assertEqual(self.sync()[0][1], "attention")
+        self.conversation("helper", "IDLE", 3, parent="chat")
+        self.assertEqual(self.sync()[0][1], "working")
+        self.conversation("chat", "IDLE", 3)
+        self.assertEqual(self.sync(later=10)[0][1], "complete")
+        self.assertEqual(self.alerts(), ["attention", "complete"])
+
+    def test_a_long_step_stays_visible_until_the_limit(self):
+        self.send("PreInvocation")
+        self.conversation("chat", "RUNNING", 2)
+        for _ in range(11):
+            self.assertEqual(self.sync(later=3600)[0][1], "working")
+        for _ in range(5):
+            shown = self.sync(later=3600)
+        self.assertEqual(shown, [])
+
     def test_endings(self):
         for fields, state in (({"terminationReason": "ERROR"}, "failed"), ({"terminationReason": "USER_CANCELED"}, "ready"),
                               ({"terminationReason": "NO_TOOL_CALL", "fullyIdle": False}, "working")):
@@ -254,6 +297,35 @@ class OtherHookSettingsTests(unittest.TestCase):
             self.assertEqual(source.hooks(), list(source.events))
             self.assertTrue(install.set_report_hooks(source, False))
             self.assertEqual(json.loads(self.settings.read_text()), mine)
+
+    def test_muse_keeps_its_own_hook_state(self):
+        mine = {"schema_version": 1, "hooks": {"state": {"a": {"trusted": True}}}}
+        self.settings.write_text(json.dumps(mine))
+        source = agent_sources.MuseCode(self.settings)
+        self.assertTrue(install.set_report_hooks(source))
+        self.assertEqual(source.hooks(), list(source.events))
+        self.assertTrue(install.set_report_hooks(source, False))
+        self.assertEqual(json.loads(self.settings.read_text()), mine)
+
+    def test_the_server_finds_a_custom_settings_path(self):
+        install.set_report_hooks(agent_sources.MuseCode(self.settings))
+        server = agent_sources.MuseCode(self.settings.with_name("default.json"))
+        self.assertTrue(server.registered(install.STATE_DIR))
+        self.assertTrue(install.set_report_hooks(server, False))
+        self.assertFalse(server.registered(install.STATE_DIR))
+        self.assertEqual(server.connected_settings(install.STATE_DIR), server.settings)
+
+    def test_rollback_disconnects_agents_the_old_version_cannot_receive(self):
+        old = self.settings.with_name("previous")
+        old.mkdir()
+        (old / "agent_reports.py").write_text('choices=("claude",)')
+        sources = (agent_sources.ClaudeCode(self.settings), agent_sources.Antigravity(self.settings.with_name("hooks.json")))
+        for source in sources:
+            install.set_report_hooks(source)
+        with mock.patch.object(remote_setup, "PREVIOUS", old), \
+                mock.patch.object(agent_sources, "HOOK_SOURCES", sources), redirect_stdout(io.StringIO()):
+            remote_setup.remove_unsupported_hooks()
+        self.assertEqual([bool(source.hooks()) for source in sources], [True, False])
 
     def test_a_missing_or_empty_file(self):
         muse = agent_sources.MuseCode(self.settings)

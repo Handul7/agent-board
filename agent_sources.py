@@ -81,15 +81,22 @@ class HookSource(Source):
     def settings_path(self):
         raise NotImplementedError
 
-    def handlers(self, event):
+    def connected_settings(self, state_dir):
+        """The settings file that was connected. The servers do not see the shell's XDG_CONFIG_HOME and the like."""
+        saved = agent_hub.read_json(state_dir / SETTINGS_FILE).get(self.key) if state_dir else None
+        return Path(saved) if isinstance(saved, str) else self.settings
+
+    def handlers(self, config, event):
         """Hook handlers configured for an event."""
-        groups = agent_hub.read_json(self.settings).get("hooks")
+        groups = config.get("hooks")
         groups = groups.get(event) if isinstance(groups, dict) else None
         return [hook for group in groups or () if isinstance(group, dict) for hook in group.get("hooks") or ()]
 
-    def hooks(self):
+    def hooks(self, state_dir=None):
         """Events whose hook runs agent_reports.py."""
-        return [event for event in self.events if any(is_report_hook(hook, self.key) for hook in self.handlers(event))]
+        config = agent_hub.read_json(self.connected_settings(state_dir))
+        return [event for event in self.events
+                if any(is_report_hook(hook, self.key) for hook in self.handlers(config, event))]
 
     def configure(self, config, command):
         """Put this app's hooks into the tool's settings, or take them out when command is None."""
@@ -97,6 +104,8 @@ class HookSource(Source):
         if not isinstance(hooks, dict):
             raise ValueError("hooks")
         for event in list(hooks):
+            if not isinstance(hooks[event], list):
+                continue  # Not an event. Muse keeps its own "state" here.
             groups = []
             for group in hooks[event]:
                 kept = [hook for hook in group.get("hooks", []) if not is_report_hook(hook, self.key)]
@@ -115,7 +124,7 @@ class HookSource(Source):
             del config["hooks"]
 
     def registered(self, state_dir):
-        return bool(self.hooks())
+        return bool(self.hooks(state_dir))
 
     def sync(self, state_dir, open_db):
         pass
@@ -124,7 +133,7 @@ class HookSource(Source):
         return agent_reports.snapshot(state_dir, self.name)
 
     def connection(self, state_dir, snapshot):
-        hooks, total = len(self.hooks()), len(self.events)
+        hooks, total = len(self.hooks(state_dir)), len(self.events)
         return {"state": "partial" if 0 < hooks < total else snapshot["connection"], "registered": hooks,
                 "total": total, "lastSignal": snapshot.get("seen", 0), "event": snapshot.get("event")}
 
@@ -169,8 +178,8 @@ class Antigravity(HookSource):
     def settings_path(self):
         return Path.home() / ".gemini" / "config" / "hooks.json"
 
-    def handlers(self, event):
-        group = agent_hub.read_json(self.settings).get(self.group)
+    def handlers(self, config, event):
+        group = config.get(self.group)
         handlers = group.get(event) if isinstance(group, dict) and group.get("enabled", True) else None
         return handlers if isinstance(handlers, list) else []
 
@@ -192,6 +201,7 @@ def is_report_hook(hook, key):
     return len(parts) > 2 and parts[-1] == key and Path(parts[1]).name == "agent_reports.py"
 
 
+SETTINGS_FILE = "agent-settings.json"
 HOOK_SOURCES = (ClaudeCode(), MuseCode(), Antigravity())
 SOURCES = (*HOOK_SOURCES, OpenClaw())
 SETUP = {"connection": "setup", "tasks": []}

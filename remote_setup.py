@@ -10,6 +10,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from urllib.parse import urlsplit
@@ -61,6 +62,7 @@ def rollback():
     if not (PREVIOUS / "remote.py").is_file():
         raise RuntimeError("이 Mac에 보관된 이전 콘솔이 없습니다. 이전 설치 패키지를 사용하세요.")
     screen_layout.write_json(install.STATE_DIR / "hub-mode.json", {"enabled": False})
+    remove_unsupported_hooks()
     for name in CONSOLE_FILES:
         source = PREVIOUS / name
         if source.is_file():
@@ -69,6 +71,22 @@ def rollback():
     restart_if_loaded(install.LABEL)
     restart_if_loaded(LABEL)
     print("이전 에이전트 보드 버전으로 복원했습니다. http://127.0.0.1:8787/")
+
+
+def remove_unsupported_hooks():
+    """Disconnect agents that the previous version cannot receive. Its receiver would fail in their hooks."""
+    receiver = PREVIOUS / "agent_reports.py"
+    if not receiver.is_file():
+        return  # The current receiver stays installed.
+    text = receiver.read_text()
+    for source in agent_sources.HOOK_SOURCES:
+        if f'"{source.key}"' in text:
+            continue
+        try:
+            if install.set_report_hooks(source, False):
+                print(f"이전 버전이 지원하지 않는 {source.product} 연결을 해제했습니다.")
+        except (OSError, RuntimeError) as error:
+            print(f"{source.product} 연결을 해제하지 못했습니다: {error}", file=sys.stderr)
 
 
 def setup(openclaw_cli=None):
@@ -128,8 +146,9 @@ def setup(openclaw_cli=None):
 def connect_agent(source, remove=False):
     if not remove and not (install.INSTALL_DIR / "agent_reports.py").is_file():
         raise RuntimeError("install을 먼저 실행하세요.")
-    if not source.settings.parent.is_dir():
-        raise RuntimeError(f"{source.product} 설정 폴더({source.settings.parent})가 없습니다.")
+    folder = (source.connected_settings(install.STATE_DIR) if remove else source.settings).parent
+    if not folder.is_dir():
+        raise RuntimeError(f"{source.product} 설정 폴더({folder})가 없습니다.")
     changed = install.set_report_hooks(source, not remove)
     if remove:
         print(f"{source.product} 연결을 해제했습니다." if changed else f"연결된 {source.product} 훅이 없습니다.")

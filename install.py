@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 
-import agent_reports
+import agent_hub
 import agent_sources
 from bridge import EVENTS, is_round_board
 
@@ -78,7 +78,7 @@ def report_command(source):
 
 def set_report_hooks(source, enabled=True):
     """Add or remove only this app's hooks in an agent tool's settings. Returns True if the file changed."""
-    destination = source.settings
+    destination = source.settings if enabled else source.connected_settings(STATE_DIR)
     original = destination.read_bytes() if destination.exists() else b"{}"
     try:
         config = json.loads(original.strip() or b"{}")
@@ -87,6 +87,7 @@ def set_report_hooks(source, enabled=True):
     except (ValueError, TypeError, AttributeError) as error:
         raise RuntimeError(f"{source.product} 설정 파일의 형식을 확인해 주세요.") from error
     if json.dumps(config, sort_keys=True) == before:
+        remember_settings(source.key, destination if enabled else None)
         return False
     backup = STATE_DIR / f"{source.key}-settings.previous.json"
     if not backup.exists():
@@ -95,7 +96,19 @@ def set_report_hooks(source, enabled=True):
         raise RuntimeError(f"설정하는 동안 {source.product} 설정이 바뀌었어요. 다시 실행해 주세요.")
     mode = destination.stat().st_mode & 0o777 if destination.exists() else 0o600
     write_atomic(destination, (json.dumps(config, indent=2, ensure_ascii=False) + "\n").encode(), mode)
+    remember_settings(source.key, destination if enabled else None)
     return True
+
+
+def remember_settings(key, path):
+    """Tell the servers which settings file is connected. A path of None forgets it."""
+    file = STATE_DIR / agent_sources.SETTINGS_FILE
+    saved = agent_hub.read_json(file)
+    known = {name: value for name, value in saved.items() if name != key}
+    if path:
+        known[key] = str(path.absolute())
+    if known != saved:
+        write_atomic(file, (json.dumps(known) + "\n").encode())
 
 
 def service(domain, plist_file, label):

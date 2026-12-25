@@ -6,7 +6,8 @@ tool stays signed in where it runs, so this Mac needs no account or token for it
 """
 
 import argparse
-from contextlib import closing
+from contextlib import closing, redirect_stderr
+import io
 import json
 import os
 from pathlib import Path
@@ -38,6 +39,7 @@ ANTIGRAVITY_EVENTS = {"PreInvocation": None, "Stop": None}
 ANTIGRAVITY_IDLE = "CASCADE_RUN_STATUS_IDLE"
 ANTIGRAVITY_WAITING = 9  # CORTEX_STEP_STATUS_WAITING: an approval or a question.
 SETTLE_SECONDS = 5
+REFRESH_SECONDS = 10 * 60
 RESULT_SECONDS = 25
 WORKING_SECONDS = 2 * 60 * 60
 ATTENTION_SECONDS = 12 * 60 * 60
@@ -182,19 +184,26 @@ def record_muse(db, payload, log_alert=True, now=None, top_session=None):
         if event not in ("PreToolUse", "PermissionRequest", "PostToolBatch"):
             return  # A helper that starts or ends does not start or end the user's turn.
         payload = {**payload, "agent_id": sender}
-    store(db, MUSE, "muse", session, payload, lambda state, pending: claude_state(payload, state, pending),
-          log_alert=log_alert, now=now)
+
+    def step(state, pending):
+        if session != sender and state not in ("working", "attention"):
+            return state, pending  # A helper that outlives the turn must not reopen it.
+        return claude_state(payload, state, pending)
+
+    store(db, MUSE, "muse", session, payload, step, log_alert=log_alert, now=now)
 
 
 def antigravity_state(payload, state, pending):
+    """pending joins "own" or "helper", a wait found by sync_antigravity, and "background", a paused turn."""
     if payload["hookEventName"] == "PreInvocation":
-        return "working", None
+        # The main agent goes on while its helper waits. sync_antigravity ends that wait.
+        return ("attention", "helper") if (pending or "").startswith("helper") else ("working", None)
     reason = str(payload.get("terminationReason") or "")
     if reason == "USER_CANCELED":
         return "ready", None
     if reason == "ERROR" or reason.startswith("MAX_"):
         return "failed", None
-    return ("working" if payload.get("fullyIdle") is False else "complete"), None
+    return ("working", "background") if payload.get("fullyIdle") is False else ("complete", None)
 
 
 def record_antigravity(db, payload, log_alert=True, now=None):
@@ -211,28 +220,29 @@ def record_antigravity(db, payload, log_alert=True, now=None):
 
 
 def antigravity_conversations(home):
-    """Session key -> (title, idle, waiting) from Antigravity's own databases, opened read-only.
+    """Session key -> (title, idle, wait) from Antigravity's own databases, opened read-only.
 
     Its hooks do not cover approvals, questions or a cancelled turn. Only the title, the run status
-    and the step status are read. The app and the CLI each keep a folder.
+    and the step status are read. The app and the CLI each keep a folder. wait is None, "own" or "helper".
     """
     found = {}
     for index in sorted(home.glob("antigravity*/conversation_summaries.db")):
         try:
             with closing(agent_hub.read_only(index)) as db:
-                rows = db.execute("SELECT conversation_id, title, status, parent_conversation_id FROM conversation_summaries "
-                                  "ORDER BY last_modified_time DESC LIMIT 60").fetchall()
+                rows = db.execute("SELECT conversation_id, title, status, parent_conversation_id, not_fully_idle "
+                                  "FROM conversation_summaries ORDER BY last_modified_time DESC LIMIT 60").fetchall()
         except (OSError, sqlite3.Error):
             continue
-        busy = [(name, parent) for name, _, status, parent in rows if status != ANTIGRAVITY_IDLE]
-        for name, title, status, parent in rows:
+        busy = [(name, parent) for name, _, status, parent, _ in rows if status != ANTIGRAVITY_IDLE]
+        for name, title, status, parent, background in rows:
             # The index also lists conversations of the other folder, whose status may be old.
             if parent or not (index.parent / "conversations" / f"{name}.db").is_file():
                 continue
-            idle = status == ANTIGRAVITY_IDLE
-            waiting = not idle and any(antigravity_waiting(index.parent / "conversations" / f"{other}.db")
-                                       for other, owner in busy if name in (other, owner))
-            found[agent_hub.key("antigravity", name)] = (agent_hub.label(title, ""), idle, waiting)
+            waiting = {"own" if other == name else "helper" for other, owner in busy if name in (other, owner)
+                       and antigravity_waiting(index.parent / "conversations" / f"{other}.db")}
+            found[agent_hub.key("antigravity", name)] = (
+                agent_hub.label(title, ""), status == ANTIGRAVITY_IDLE and not background and not waiting,
+                max(waiting, default=None))
     return found
 
 
@@ -248,28 +258,35 @@ def antigravity_waiting(path):
 def sync_antigravity(db, home, log_alert=True, now=None):
     """Add what the hooks cannot tell to the turns that are still open."""
     now = time.time() if now is None else now
-    rows = db.execute("SELECT session, title, state, updated FROM agent_reports WHERE source=? "
+    rows = db.execute("SELECT session, title, state, pending, since, updated FROM agent_reports WHERE source=? "
                       "AND state IN ('working', 'attention')", (ANTIGRAVITY,)).fetchall()
     if not rows:
         return
     conversations = antigravity_conversations(home)
-    for session, old_title, old_state, updated in rows:
+    for session, old_title, old_state, old_pending, since, updated in rows:
         if session not in conversations:
             continue
-        title, idle, waiting = conversations[session]
-        state = "attention" if waiting else "working"
+        title, idle, wait = conversations[session]
+        title = title or old_title
+        background = "background" if (old_pending or "").endswith("background") else None
+        state, pending = "attention" if wait else "working", " ".join(filter(None, (wait, background))) or None
         if idle:
             # The status is written shortly after the hook runs, so give a new turn time to show up.
-            state = "ready" if now - updated > SETTLE_SECONDS else old_state
-        title = title or old_title
-        if (title, state) == (old_title, old_state):
+            state, pending = old_state, old_pending
+            if now - updated > SETTLE_SECONDS:
+                # Without a paused turn before it, only a cancelled turn ends without a Stop event.
+                state, pending = "complete" if background else "ready", None
+        # One long step sends no events. Stop trusting the status if it never ends, as after a crash.
+        quiet = state == "working" and not idle and now - updated > REFRESH_SECONDS and now - since < ATTENTION_SECONDS
+        if (title, state, pending) == (old_title, old_state, old_pending) and not quiet:
             continue
         with db:
             # A hook that arrived meanwhile is newer than what was read.
-            changed = db.execute("""UPDATE agent_reports SET title=?, since=CASE WHEN state=? THEN since ELSE ? END,
-                updated=CASE WHEN state=? THEN updated ELSE ? END, state=? WHERE source=? AND session=? AND updated=?""",
-                (title, state, now, state, now, state, ANTIGRAVITY, session, updated)).rowcount
-            if changed and log_alert and state == "attention" != old_state:
+            changed = db.execute("""UPDATE agent_reports SET title=?, state=?, pending=?, since=?, updated=?
+                WHERE source=? AND session=? AND updated=?""",
+                (title, state, pending, since if state == old_state else now,
+                 updated if state == old_state and not quiet else now, ANTIGRAVITY, session, updated)).rowcount
+            if changed and log_alert and state != old_state and state in ("attention", "complete"):
                 agent_hub.add_alert(db, agent_hub.key("antigravity", session, state, now), ANTIGRAVITY, session, state, title, now)
 
 
@@ -306,7 +323,8 @@ def main():
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("source", choices=("claude", "muse", "antigravity"))
     try:
-        options = parser.parse_args()
+        with redirect_stderr(io.StringIO()):
+            options = parser.parse_args()
         payload = json.load(sys.stdin)
         if isinstance(payload, dict):
             with closing(connect(options.state_dir)) as db:
@@ -315,7 +333,7 @@ def main():
                     record_muse(db, payload, log_alert, top_session=os.environ.get("MUSE_SESSION_ID"))
                 else:
                     {"claude": record_claude, "antigravity": record_antigravity}[options.source](db, payload, log_alert)
-    except Exception:
+    except (Exception, SystemExit):
         pass  # A display problem must never affect the agent's turn. Print nothing: the tools read stdout.
 
 
