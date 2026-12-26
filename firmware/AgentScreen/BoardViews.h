@@ -90,3 +90,26 @@ struct BoardOverview {
     return true;
   }
 };
+
+// Lights a dark screen once more for an approval that is still waiting after five minutes.
+struct ApprovalReminder {
+  static constexpr uint32_t kDelayMs = 5 * 60000;
+  uint32_t since = 0;
+  bool armed = false;
+
+  void start(uint32_t now) {
+    since = now;
+    armed = true;
+  }
+
+  void cancel() { armed = false; }
+
+  // Without a link the pending count is unknown, so the reminder waits for the next connection.
+  bool due(uint32_t now, bool dark, bool linked, bool pending) {
+    if (!armed || now - since < kDelayMs || !linked) return false;
+    if (!pending) armed = false;
+    if (!pending || !dark) return false;
+    armed = false;
+    return true;
+  }
+};

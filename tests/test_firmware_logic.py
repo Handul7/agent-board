@@ -77,6 +77,23 @@ int main() {
   CHECK(usageRing(report, 1).paint(0, -184, color) && color == kUsageTrack);
   CHECK(!usageRing(report, 0).paint(0, 0, color));
   CHECK(report.read("") && !report.count);
+
+  ApprovalReminder reminder;
+  const uint32_t due = ApprovalReminder::kDelayMs;
+  CHECK(!reminder.due(due, true, true, true));
+  reminder.start(UINT32_MAX - 1000);  // The clock wraps around while the approval waits.
+  const uint32_t late = due - 1001;
+  CHECK(!reminder.due(late - 1, true, true, true));
+  CHECK(!reminder.due(late, true, false, false));  // No link
+  CHECK(!reminder.due(late, false, true, true));   // The screen is already on.
+  CHECK(reminder.due(late, true, true, true));
+  CHECK(!reminder.due(late + due, true, true, true));  // Only once
+  reminder.start(0);
+  CHECK(!reminder.due(due, true, true, false));  // Answered
+  CHECK(!reminder.due(due, true, true, true));
+  reminder.start(0);
+  reminder.cancel();
+  CHECK(!reminder.due(due, true, true, true));
   return 0;
 }
 """

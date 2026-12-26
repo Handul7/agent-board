@@ -915,12 +915,18 @@ void noteCompletion(uint32_t badge = 0) {
 uint32_t wokenPriority = 0;
 uint16_t knownAttention = 0;
 
-void wakeForAttention() {
-  if (screenLit || !displayPower.lit(time(nullptr))) return;
+ApprovalReminder reminder;
+
+void lightForAttention() {
   alertWakeAt = millis();
   alertWake = true;
   connectionPanel = false;
   showPage(BoardView::Focus);
+}
+
+void wakeForAttention() {
+  reminder.start(millis());
+  if (!screenLit && displayPower.lit(time(nullptr))) lightForAttention();
 }
 
 void reportStatus() {
@@ -1395,11 +1401,16 @@ void updateScreen(uint32_t now) {
   if (allowed && !wasAllowed) {
     lastActivity = now;
     wakeOverride = false;
+    reminder.cancel();  // The screen comes on now and shows the approval.
   }
   wasAllowed = allowed;
   const uint32_t idleMs = uint32_t(displayPower.idle) * 1000;
   if (wakeOverride && now - lastActivity >= 30000) wakeOverride = false;
   if (alertWake && (!allowed || now - alertWakeAt >= kAlertWakeMs)) alertWake = false;
+  if (allowed && reminder.due(now, !screenLit, liveMode, teamCounts().attention)) {
+    lightForAttention();
+    now = alertWakeAt;
+  }
   const bool light = pin || (allowed ? (!idleMs || now - lastActivity < idleMs || alertWake) : wakeOverride);
   nearby::report(displayReady && light, displayPower.brightness, epoch >= 1700000000);
   remote::reportScreen(displayReady && light, displayPower.brightness, epoch >= 1700000000, nearby::state(), displayPower.rotation, displayPower.rotationRevision);
@@ -1437,6 +1448,7 @@ void updateScreen(uint32_t now) {
 
 bool noteActivity(uint32_t now) {
   alertWake = false;
+  reminder.cancel();  // Someone is looking at the board.
   lastActivity = now;
   if (!screenLit) {
     wakeOverride = !displayPower.lit(time(nullptr));
