@@ -1,5 +1,6 @@
 /* The board's quota screen as SVG, in the same coordinates as firmware/AgentScreen/UsageView.h. */
-const USAGE_COLORS = ["#b59aff", "#63cfff", "#7be3a5"];
+const USAGE_COLORS = ["#d97757", "#4e8cff", "#10a37f"];  // Claude, Gemini and GPT brand colors.
+const USAGE_NOTE = "#9c9bde", USAGE_LOW_COLOR = "#ff4d4d";
 const USAGE_LOW = 20;
 
 function usageTightest(tool) {
@@ -16,10 +17,11 @@ function usageNote(item) {
 
 function boardUsage(tools, round) {
   const shown = tools.map((tool, index) => {
-    if (!tool.windows.length) return {name:tool.name, left:null, note:"No data yet", color:"#9c9bde"};
+    if (!tool.windows.length) return {name:tool.name, left:null, note:"No data yet", color:USAGE_NOTE, noteColor:USAGE_NOTE};
     const item = usageTightest(tool);
+    const low = item.left <= USAGE_LOW;
     return {name:tool.name, left:item.left, note:usageNote(item),
-      color:item.left <= USAGE_LOW ? "#ffa552" : USAGE_COLORS[index]};
+      color:low ? USAGE_LOW_COLOR : USAGE_COLORS[index], noteColor:low ? USAGE_LOW_COLOR : USAGE_NOTE};
   });
   const percent = (tool, unit) => tool.left === null ? "--" : tool.left + unit;
   const make = (tag, attributes, text) => {
@@ -45,7 +47,7 @@ function boardUsage(tools, round) {
       text(percent(tool, "%"), 430, y, 5, tool.color, "end");
       svg.append(make("rect", {x:46, y:y + 50, width:384, height:14, fill:"#21263a"}));
       svg.append(make("rect", {x:46, y:y + 50, width:3.84 * tool.left, height:14, fill:tool.color}));
-      text(tool.note, 46, y + 74, 2, "#9c9bde");
+      text(tool.note, 46, y + 74, 2, tool.noteColor);
     });
     return svg;
   }
@@ -60,7 +62,7 @@ function boardUsage(tools, round) {
   shown.forEach((tool, index) => {
     const y = 156 + index * 64;
     text(tool.name, 116, y, 3, tool.color);
-    text(tool.note.replace(/^.*(?=resets)/, ""), 116, y + 28, 2, "#9c9bde");
+    text(tool.note.replace(/^.*(?=resets)/, ""), 116, y + 28, 2, tool.noteColor);
     text(percent(tool, ""), 350, y + 2, 5, tool.color, "end");
   });
   return svg;
@@ -82,8 +84,9 @@ function renderUsage(tools) {
     return item;
   };
   document.getElementById("agent-usage").hidden = !tools.length;
-  document.getElementById("usage-list").replaceChildren(...tools.map(tool => {
+  document.getElementById("usage-list").replaceChildren(...tools.map((tool, index) => {
     const card = element("div", "usage-card");
+    card.style.setProperty("--usage-color", USAGE_COLORS[index]);
     const head = element("div", "usage-head");
     head.append(element("strong", "", tool.name),
       element("span", "", tool.windows.length

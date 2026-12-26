@@ -62,16 +62,21 @@ struct UsageReport {
   }
 };
 
-constexpr uint16_t kUsageLow = 0xFD2A;
+constexpr uint16_t kUsageLow = 0xFA69;
 constexpr uint16_t kUsageTrack = 0x2127;
 constexpr uint16_t kUsageNote = 0x9CDB;
 constexpr uint16_t kUsageTitle = 0x579C;
 constexpr uint8_t kUsageLowPercent = 20;
 
 inline uint16_t usageColor(const UsageReport &report, uint8_t index) {
-  constexpr uint16_t colors[] = {0xB4DF, 0x667F, 0x7F14};
+  constexpr uint16_t colors[] = {0xDBAA, 0x4C7F, 0x150F};  // Claude, Gemini and GPT brand colors.
   if (!report.tools[index].known()) return kUsageNote;
   return report.tools[index].left <= kUsageLowPercent ? kUsageLow : colors[index];
+}
+
+// The reset time turns red as well, because Claude's own color is close to red.
+inline uint16_t usageNoteColor(const UsageReport::Tool &tool) {
+  return tool.left <= kUsageLowPercent ? kUsageLow : kUsageNote;
 }
 
 inline void usagePercent(char (&out)[5], const UsageReport::Tool &tool, const char *unit) {
@@ -155,7 +160,7 @@ void drawUsage(Canvas &canvas, const UsageReport &report, bool round, uint32_t n
       canvas.text(tool.name, kLeft + dx, y + dy, 3, color);
       // The window's name does not fit beside the number.
       const char *reset = strstr(note, "resets");
-      canvas.text(reset ? reset : note, kLeft + dx, y + 28 + dy, 2, kUsageNote);
+      canvas.text(reset ? reset : note, kLeft + dx, y + 28 + dy, 2, usageNoteColor(tool));
       canvas.text(percent, ((kRight - width(percent, 5)) & ~1) + dx, y + 2 + dy, 5, color);
     }
     return;
@@ -173,6 +178,6 @@ void drawUsage(Canvas &canvas, const UsageReport &report, bool round, uint32_t n
     const int filled = tool.known() && tool.left ? std::max(4, (kWidth * tool.left / 100) & ~1) : 0;
     if (filled) canvas.bar(kLeft + dx, y + 50 + dy, filled, 14, color);
     if (filled < kWidth) canvas.bar(kLeft + filled + dx, y + 50 + dy, kWidth - filled, 14, kUsageTrack);
-    canvas.text(note, kLeft + dx, y + 74 + dy, 2, kUsageNote);
+    canvas.text(note, kLeft + dx, y + 74 + dy, 2, usageNoteColor(tool));
   }
 }

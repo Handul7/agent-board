@@ -23,7 +23,7 @@ This adds hooks to `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.js
 
 ## Remaining quota
 
-While nothing is running, the boards show how much Claude, Gemini and GPT quota is left and when it resets. The number is the tightest limit of each, and it turns orange at 20% or less. The dashboard lists every limit under **Quota left**. [`usage.py`](../usage.py) reads what the tools on this Mac already know, without an account or token:
+While nothing is running, the boards show how much Claude, Gemini and GPT quota is left and when it resets. The number is the tightest limit of each, and it turns red at 20% or less. The dashboard lists every limit under **Quota left**. [`usage.py`](../usage.py) reads what the tools on this Mac already know, without an account or token:
 
 - GPT: the Codex limits noted in its own session records.
 - Claude: the limits that Claude Code gives its status line, on Pro and Max plans. `remote_setup.py claude` adds a status line that stores only these numbers and prints nothing. If you already use a status line, it is left alone and Claude Code's quota is not shown. Run the command again after updating from an older version.
@@ -82,4 +82,4 @@ Codex는 훅으로 상태를 보내고, 그 밖의 에이전트 도구는 `agent
 
 `python3 remote_setup.py muse`는 `muse` 명령(Muse Code)을, `python3 remote_setup.py antigravity`는 Antigravity 앱과 `agy` 명령을 연결합니다. 둘 다 `--remove`로 해제합니다. Muse 데스크톱 앱은 상태를 내보내는 기능이 없어 표시되지 않습니다. Antigravity의 승인 대기, 질문, 취소, 제목은 로컬 데이터베이스에서 상태와 제목만 읽기 전용으로 확인합니다.
 
-실행 중인 작업이 없으면 보드에 Claude(Claude Code), Gemini(Antigravity), GPT(Codex)의 남은 사용량과 초기화 시각이 표시됩니다. 각각 가장 빠듯한 한도를 보여 주고, 20% 이하이면 주황색으로 바뀝니다. 숫자는 이 Mac에서 마지막으로 사용한 시점 기준입니다. Claude Code는 상태 줄(status line)로만 사용량을 알려 주므로 `python3 remote_setup.py claude`가 상태 줄을 추가합니다. 이미 쓰고 있는 상태 줄이 있으면 건드리지 않으며, 이때 Claude Code 사용량은 표시되지 않습니다.
+실행 중인 작업이 없으면 보드에 Claude(Claude Code), Gemini(Antigravity), GPT(Codex)의 남은 사용량과 초기화 시각이 표시됩니다. 각각 가장 빠듯한 한도를 보여 주고, 20% 이하이면 빨간색으로 바뀝니다. 숫자는 이 Mac에서 마지막으로 사용한 시점 기준입니다. Claude Code는 상태 줄(status line)로만 사용량을 알려 주므로 `python3 remote_setup.py claude`가 상태 줄을 추가합니다. 이미 쓰고 있는 상태 줄이 있으면 건드리지 않으며, 이때 Claude Code 사용량은 표시되지 않습니다.
