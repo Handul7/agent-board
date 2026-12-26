@@ -1,6 +1,16 @@
-# 에이전트 보드
+<p align="center"><img src="docs/images/banner.ko.webp" alt="Agent Board: AI 에이전트의 상태를 보여 주는 탁상 보드" width="100%"></p>
 
-[English](README.md)
+<p align="center"><a href="README.md">English</a> · <b>한국어</b></p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="Code: MIT" src="https://img.shields.io/badge/code-MIT-4c8a52?style=flat-square"></a>
+  <a href="LICENSE-ARTWORK.md"><img alt="Characters: CC BY 4.0" src="https://img.shields.io/badge/characters-CC_BY_4.0-c0584f?style=flat-square"></a>
+  <img alt="ESP32-S3" src="https://img.shields.io/badge/board-ESP32--S3-31405f?style=flat-square">
+  <img alt="macOS" src="https://img.shields.io/badge/host-macOS-31405f?style=flat-square">
+  <img alt="Python 3.9+" src="https://img.shields.io/badge/python-3.9+-31405f?style=flat-square">
+</p>
+
+# 에이전트 보드
 
 AI 에이전트의 상태를 보여주는 작은 책상용 화면입니다. 어떤 에이전트가 일하는 중인지, 승인을 기다리는지, 끝났는지 알려주고 쉬는 동안에는 남은 사용량을 보여줍니다.
 

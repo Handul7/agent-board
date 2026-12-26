@@ -1,6 +1,16 @@
-# Agent Board
+<p align="center"><img src="docs/images/banner.webp" alt="Agent Board: a desk display for your AI agents" width="100%"></p>
 
-[한국어](README.ko.md)
+<p align="center"><b>English</b> · <a href="README.ko.md">한국어</a></p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="Code: MIT" src="https://img.shields.io/badge/code-MIT-4c8a52?style=flat-square"></a>
+  <a href="LICENSE-ARTWORK.md"><img alt="Characters: CC BY 4.0" src="https://img.shields.io/badge/characters-CC_BY_4.0-c0584f?style=flat-square"></a>
+  <img alt="ESP32-S3" src="https://img.shields.io/badge/board-ESP32--S3-31405f?style=flat-square">
+  <img alt="macOS" src="https://img.shields.io/badge/host-macOS-31405f?style=flat-square">
+  <img alt="Python 3.9+" src="https://img.shields.io/badge/python-3.9+-31405f?style=flat-square">
+</p>
+
+# Agent Board
 
 A small desk display for your AI agents. It shows which agent is working, which one needs your approval and what is done, and how much quota is left while nothing runs.
 
