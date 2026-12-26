@@ -45,6 +45,7 @@ function paintUsage(home, id, view) {
   const usage = $(".summary-usage", home);
   usage.hidden = !view || (view === "usage" && !tools.length);
   home.classList.toggle("shows-usage", !usage.hidden);
+  home.classList.toggle("shows-idle", view === "idle");
   if (!usage.hidden) usage.replaceChildren(view === "idle" ? boardIdle(tools, id === "round", latest?.weather || "")
     : boardUsage(tools, id === "round"));
   return !usage.hidden;

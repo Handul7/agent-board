@@ -32,9 +32,9 @@ AI 에이전트의 상태를 보여 주는 작은 책상용 화면입니다. 어
 
 | Ready | Working | Check | Done |
 | --- | --- | --- | --- |
-| 쉬는 중. 남은 사용량 표시 | 일하는 중 | 승인이 필요함 | 작업이 끝남 |
+| 쉬는 중. 시각, 기온, 남은 사용량 표시 | 일하는 중 | 승인이 필요함 | 작업이 끝남 |
 
-<p align="center"><img src="docs/images/square.ko.webp" alt="사각형 보드의 네 화면: 남은 사용량, Working, Check, Done" width="100%"><br><img src="docs/images/round.ko.webp" alt="원형 보드의 네 화면: 남은 사용량, Working, Check, Done" width="100%"></p>
+<p align="center"><img src="docs/images/square.ko.webp" alt="사각형 보드의 네 화면: 시계와 남은 사용량, Working, Check, Done" width="100%"><br><img src="docs/images/round.ko.webp" alt="원형 보드의 네 화면: 시계와 남은 사용량, Working, Check, Done" width="100%"></p>
 
 ## 보드
 

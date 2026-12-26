@@ -32,9 +32,9 @@ A small desk display for your AI agents. It shows which agent is working, which 
 
 | Ready | Working | Check | Done |
 | --- | --- | --- | --- |
-| Nothing is running; quota left | An agent is at work | An agent needs your approval | The task is finished |
+| Nothing is running; time, temperature and quota left | An agent is at work | An agent needs your approval | The task is finished |
 
-<p align="center"><img src="docs/images/square.webp" alt="The square board: quota left, Working, Check and Done" width="100%"><br><img src="docs/images/round.webp" alt="The round board: quota left, Working, Check and Done" width="100%"></p>
+<p align="center"><img src="docs/images/square.webp" alt="The square board: clock and quota left, Working, Check and Done" width="100%"><br><img src="docs/images/round.webp" alt="The round board: clock and quota left, Working, Check and Done" width="100%"></p>
 
 ## The board
 

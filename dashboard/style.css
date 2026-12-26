@@ -807,7 +807,7 @@ footer {
 .usage-line small { grid-column: 2 / -1; }
 .summary-usage { position: absolute; inset: 0; }
 .shows-usage > :not(.summary-usage) { visibility: hidden; }
-.round .screen:has(.shows-usage)::before { visibility: hidden; }
+.round .screen:has(.shows-usage)::before, .screen:has(.shows-idle)::before { visibility: hidden; }
 .board-usage { display: block; width: 100%; height: 100%; font-family: ui-monospace, monospace; font-weight: 700; }
 
 .feed-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 10px; }
