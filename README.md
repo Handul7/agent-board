@@ -12,7 +12,7 @@
 
 # <img src="docs/images/icon.webp" width="40" align="top" alt=""> Agent Board
 
-A small desk display for your AI agents. It shows which agent is working, which one needs your approval and what is done. While nothing runs, it shows how much quota is left. No board yet? A simulator in the browser shows the same screens.
+A small desk display for your AI agents. It shows which agent is working, which one needs your approval and what is done. While nothing runs, it shows the time and how much quota is left. No board yet? A simulator in the browser shows the same screens.
 
 <p align="center"><img src="docs/images/desk.png" alt="The simulator with a square board on a desk at night" width="820"></p>
 

@@ -12,7 +12,7 @@
 
 # <img src="docs/images/icon.webp" width="40" align="top" alt=""> 에이전트 보드
 
-AI 에이전트의 상태를 보여 주는 작은 책상용 화면입니다. 어떤 에이전트가 일하는 중인지, 승인을 기다리는지, 끝났는지 알려 줍니다. 쉬는 동안에는 남은 사용량을 보여 줍니다. 보드가 없어도 브라우저의 시뮬레이터에서 같은 화면을 볼 수 있습니다.
+AI 에이전트의 상태를 보여 주는 작은 책상용 화면입니다. 어떤 에이전트가 일하는 중인지, 승인을 기다리는지, 끝났는지 알려 줍니다. 쉬는 동안에는 시각과 남은 사용량을 보여 줍니다. 보드가 없어도 브라우저의 시뮬레이터에서 같은 화면을 볼 수 있습니다.
 
 <p align="center"><img src="docs/images/desk-ko.png" alt="밤 풍경 책상 위에 사각형 보드가 놓인 시뮬레이터" width="820"></p>
 
@@ -78,6 +78,7 @@ curl -fsSL https://raw.githubusercontent.com/Handul7/Agent-Board/main/get.sh | b
 | 모두 업데이트 | 설치 명령을 다시 실행 |
 | 보드 추가 | `python3 remote_setup.py board` |
 | 에이전트 연결 | `python3 remote_setup.py claude` (또는 `muse`, `antigravity`) |
+| 바깥 기온 표시 | `python3 remote_setup.py weather Seoul` |
 | 문제 찾기 | `python3 remote_setup.py check` |
 | 삭제 | `python3 remote_setup.py uninstall` |
 
