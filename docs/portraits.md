@@ -2,7 +2,7 @@
 
 The seven default images are included in `dashboard/`. The firmware includes the corresponding built-in animation frames.
 
-| RODI | JARVIS | YUL | LUDWIG | ANNE | ARGOS | DOTS |
+| Rodi | Jarvis | Yul | Ludwig | Anne | Argos | Dots |
 | --- | --- | --- | --- | --- | --- | --- |
 | ![Rodi](../dashboard/rodi.png) | ![Jarvis](../dashboard/jarvis.png) | ![Yul](../dashboard/yul.png) | ![Ludwig](../dashboard/ludwig.png) | ![Anne](../dashboard/anne.png) | ![Argos](../dashboard/argos.png) | ![Dots](../dashboard/dots.png) |
 
