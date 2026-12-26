@@ -13,6 +13,7 @@ import tempfile
 
 import agent_hub
 import agent_sources
+import terminal
 from bridge import EVENTS, is_round_board
 
 
@@ -67,9 +68,44 @@ def install_hooks(destination):
     if not backup.exists():
         write_atomic(backup, original)
     if destination.exists() and destination.read_bytes() != original:
-        raise RuntimeError("Codex hooks changed during setup. Run the installer again.")
+        raise RuntimeError(terminal.pick("설정하는 동안 Codex 훅이 바뀌었어요. 다시 실행해 주세요.",
+                                         "Codex hooks changed during setup. Run this again."))
     write_atomic(destination, (json.dumps(config, indent=2, ensure_ascii=False) + "\n").encode())
     return added
+
+
+def is_codex_hook(hook):
+    try:
+        parts = shlex.split(hook["command"])
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+    return len(parts) > 2 and parts[-1] == "hook" and parts[1] == str(INSTALL_DIR / SCRIPT.name)
+
+
+def remove_hooks(destination):
+    """Take only this app's hooks out of the Codex settings. Returns True if the file changed."""
+    if not destination.is_file():
+        return False
+    config = json.loads(destination.read_bytes())
+    events = config.get("hooks", {})
+    changed = False
+    for event in list(events):
+        groups = []
+        for group in events[event]:
+            kept = [hook for hook in group.get("hooks", []) if not is_codex_hook(hook)]
+            if len(kept) == len(group.get("hooks", [])):
+                groups.append(group)
+                continue
+            changed = True
+            if kept:
+                groups.append({**group, "hooks": kept})
+        if groups or not events[event]:
+            events[event] = groups
+        else:
+            del events[event]
+    if changed:
+        write_atomic(destination, (json.dumps(config, indent=2, ensure_ascii=False) + "\n").encode())
+    return changed
 
 
 def report_command(source):
@@ -85,7 +121,8 @@ def set_report_hooks(source, enabled=True):
         before = json.dumps(config, sort_keys=True)
         source.configure(config, report_command(source.key) if enabled else None)
     except (ValueError, TypeError, AttributeError) as error:
-        raise RuntimeError(f"{source.product} 설정 파일의 형식을 확인해 주세요.") from error
+        raise RuntimeError(terminal.pick(f"{source.product} 설정 파일의 형식을 확인해 주세요: {destination}",
+                                         f"Could not read the {source.product} settings: {destination}")) from error
     if json.dumps(config, sort_keys=True) == before:
         remember_settings(source.key, destination if enabled else None)
         return False
@@ -93,7 +130,8 @@ def set_report_hooks(source, enabled=True):
     if not backup.exists():
         write_atomic(backup, original)
     if destination.exists() and destination.read_bytes() != original:
-        raise RuntimeError(f"설정하는 동안 {source.product} 설정이 바뀌었어요. 다시 실행해 주세요.")
+        raise RuntimeError(terminal.pick(f"설정하는 동안 {source.product} 설정이 바뀌었어요. 다시 실행해 주세요.",
+                                         f"The {source.product} settings changed during setup. Run this again."))
     mode = destination.stat().st_mode & 0o777 if destination.exists() else 0o600
     write_atomic(destination, (json.dumps(config, indent=2, ensure_ascii=False) + "\n").encode(), mode)
     remember_settings(source.key, destination if enabled else None)
@@ -144,7 +182,8 @@ def main():
         and port.serial_number
     ]
     if len(ports) != 1:
-        raise RuntimeError("Connect one ESP32 or specify its path with --board-port.")
+        raise RuntimeError(terminal.pick("보드를 하나만 연결하거나 --board-port로 포트를 지정하세요.",
+                                         "Connect one ESP32 or specify its path with --board-port."))
     args.board_port = ports[0].device
 
     launch_dir = Path.home() / "Library" / "LaunchAgents"
@@ -162,7 +201,8 @@ def main():
         identity = b"BOARD " + args.board.upper().encode("ascii")
         with connection:
             if not any(apply_setting(connection, b"+", identity) for _ in range(3)):
-                raise RuntimeError("The firmware did not identify itself as the selected board model.")
+                raise RuntimeError(terminal.pick("보드의 펌웨어가 선택한 모델이라고 응답하지 않았어요.",
+                                                 "The firmware did not identify itself as the selected board model."))
 
     os.umask(0o077)
     STATE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -198,10 +238,10 @@ def main():
     }
     write_atomic(plist_file, plistlib.dumps(plist))
     service(f"gui/{os.getuid()}", plist_file, label)
-    events = install_hooks(config_path())
-    print("USB bridge started and paired.")
-    print("Added Codex hooks: " + (", ".join(events) or "already installed"))
+    if config_path().parent.is_dir():
+        install_hooks(config_path())
+    terminal.say("USB 연결을 등록했습니다.", "USB bridge started and paired.")
 
 
 if __name__ == "__main__":
-    main()
+    terminal.run(main)

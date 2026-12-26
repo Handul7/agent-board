@@ -11,6 +11,8 @@ SLOT_BYTES = {"square": 0x300000, "round": 0xC80000}
 MIN_BYTES = 256 * 1024
 REPORT = re.compile(r"[a-f0-9]{32}|-")
 RESTARTS = {1: "power", 3: "software", 4: "crash", 5: "watchdog", 6: "watchdog", 7: "watchdog", 9: "brownout"}
+APP_OFFSET = 0x10000  # Where the application starts in a released image.
+APP_DESCRIPTION = b"\x32\x54\xcd\xab"  # At byte 32 of every application, and of no bootloader.
 _cache = {}
 
 
@@ -18,16 +20,22 @@ def path(state_dir, board):
     return state_dir / f"firmware-{board}.bin"
 
 
+def application(image):
+    """The application inside a released image. That file starts with the bootloader, which must never be sent alone."""
+    if image[0x20:0x24] != APP_DESCRIPTION and image[APP_OFFSET + 0x20:APP_OFFSET + 0x24] == APP_DESCRIPTION:
+        return image[APP_OFFSET:]
+    return image
+
+
 def check(board, image):
     """Raise ValueError unless the image is an ESP32 application built for this board model."""
     if board not in SLOT_BYTES:
         raise ValueError("보드 모델을 확인해 주세요.")
     if not MIN_BYTES <= len(image) <= SLOT_BYTES[board] or image[:1] != b"\xe9":
-        raise ValueError("ESP32 앱 이미지(.ino.bin)가 아니거나 이 보드의 앱 영역보다 커요.")
+        raise ValueError("에이전트 보드 펌웨어 파일이 아니거나 이 보드에 넣기에 너무 커요.")
     models = set(re.findall(re.escape(MARKER) + rb"([a-z]+)\x00", image))
     if models != {board.encode("ascii")}:
-        found = ", ".join(sorted(model.decode() for model in models)) or "표시 없음"
-        raise ValueError(f"이 펌웨어는 {board} 보드용이 아니에요 (모델 표시: {found}).")
+        raise ValueError("이 펌웨어는 선택한 보드용이 아니에요.")
 
 
 def stage(state_dir, board, source):
@@ -35,6 +43,7 @@ def stage(state_dir, board, source):
 
 
 def stage_bytes(state_dir, board, image):
+    image = application(image)
     check(board, image)
     state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     install.write_atomic(path(state_dir, board), image)

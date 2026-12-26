@@ -412,7 +412,7 @@ class Admin(Handler):
             length = 0
         limit = firmware_update.SLOT_BYTES[board]
         if self.headers.get_content_type() != "application/octet-stream" or not 0 < length <= limit:
-            self.send_json(400, {"error": "보드용 펌웨어 파일(AgentScreen.ino.bin)을 선택해 주세요."})
+            self.send_json(400, {"error": "보드용 펌웨어 파일(.bin)을 선택해 주세요."})
             return
         image = self.rfile.read(length)
         try:

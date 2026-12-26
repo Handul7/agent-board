@@ -615,7 +615,7 @@ class BoardView {
       : file ? boardPhrase`${file.name} · ${Math.round(file.size / 1024).toLocaleString()} KB`
       : firmware.staged && !firmware.installed
         ? boardText("보드가 Wi-Fi로 다음 응답할 때 설치하고 재시작해요. 전원을 연결해 두세요.")
-      : boardText("arduino-cli로 빌드한 AgentScreen.ino.bin을 고르세요. 이 보드 모델용인지 Mac이 확인해요."));
+      : boardText("배포된 agent-board 파일이나 직접 빌드한 AgentScreen.ino.bin을 고르세요. 이 보드 모델용인지 Mac이 확인해요."));
   }
   async sendFirmware() {
     const file = this.firmwareFile.files[0];

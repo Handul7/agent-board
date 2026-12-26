@@ -26,7 +26,7 @@ Back up existing flash if you need to restore factory firmware or settings. Unpl
 
 A pushed tag such as `v1.0.0` builds both images and publishes them as a release, which the installer then uses.
 
-Return to the [dashboard setup](../README.md#connect-a-board) after the board restarts.
+Return to the [dashboard setup](guide.md#connect-a-board) after the board restarts.
 
 ## Update over Wi-Fi
 

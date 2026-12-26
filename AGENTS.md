@@ -9,7 +9,7 @@ Agent Board shows the state of AI agent tasks on two Waveshare ESP32-S3 AMOLED b
 - **Square**: ESP32-S3-Touch-AMOLED-2.16, 480×480, buttons GPIO18 / BOOT / PWR.
 - **Round**: ESP32-S3-Touch-AMOLED-1.75C, 466×466, buttons BOOT / PWR. Built with `-DAGENT_BOARD_ROUND_175C`.
 
-The owner runs the host on an always-on Mac mini. Boards connect over USB, BLE or Wi-Fi (through Tailscale Funnel).
+Other people install it with `get.sh`, so every message, error and default must make sense to a first-time user. The owner runs the host on an always-on Mac mini. Boards connect over USB, BLE or Wi-Fi (through Tailscale Funnel).
 
 ## Layout
 
@@ -23,6 +23,7 @@ The owner runs the host on an always-on Mac mini. Boards connect over USB, BLE o
 | `agent_reports.py` | Hook receiver for agent tools (Claude Code, Muse Code, Antigravity). Must stay silent and never fail the agent's turn. |
 | `access_jwt.py`, `firmware_update.py` | Cloudflare Access JWT verification and Wi-Fi firmware staging. |
 | `dashboard/` | Plain HTML/CSS/JS, no build step. Korean strings are the keys; add English to `i18n.js`. |
+| `guided_setup.py`, `terminal.py` | The guided installer, and Korean/English messages for every setup command. |
 | `tests/` | `unittest` suite. Needs no board, network or Codex. |
 
 ## Commands
@@ -42,5 +43,5 @@ Build firmware with `firmware/build.sh square|round`; board options are in `docs
 - The board endpoint authenticates with a per-board bearer token. The remote dashboard authenticates with a Tailscale identity header or a verified Cloudflare Access JWT.
 - Firmware and host negotiate features with version headers (`X-Board-…`) and USB capability replies. Old firmware must keep working with a new host: add a capability, do not change an existing frame.
 - NVS namespace `codex-screen`, install directory `CodexAgentScreen` and the LaunchAgent labels are legacy names kept for compatibility. Do not rename them without a migration.
-- Dashboard text: write the Korean string in code and add its English translation to `dashboard/i18n.js`.
+- Dashboard text: write the Korean string in code and add its English translation to `dashboard/i18n.js`. In setup commands use `say` or `pick` from `terminal.py`.
 - A firmware change is not verified until it is compiled for both boards. Say so when you could not build or test on hardware.
