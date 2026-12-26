@@ -28,12 +28,13 @@ def say(ko, en):
     print(pick(ko, en), flush=True)
 
 
-def ask(ko, en):
+def ask(ko, en, default=True):
     try:
-        answer = input(pick(ko, en) + " [Y/n] ")
+        answer = input(pick(ko, en) + (" [Y/n] " if default else " [y/N] "))
     except EOFError:
         return False  # Never change anything without an answer.
-    return answer.strip().lower() in ("", "y", "yes", "ㅛ")
+    answer = answer.strip().lower()
+    return default if not answer else answer in ("y", "yes", "ㅛ")
 
 
 def translate(message):

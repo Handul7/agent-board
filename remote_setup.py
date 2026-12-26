@@ -200,7 +200,7 @@ def check():
 
 def uninstall(everything=False):
     if not terminal.ask("이 Mac에서 에이전트 보드를 지울까요?" + (" 보드 설정과 기록도 모두 지워요." if everything else ""),
-                        "Remove Agent Board from this Mac?" + (" This also deletes board settings and history." if everything else "")):
+                        "Remove Agent Board from this Mac?" + (" This also deletes board settings and history." if everything else ""), default=False):
         return
     remote_access = bool(config().get("origin")) if CONFIG.is_file() else False
     # Agents first: a hook must not point at a file that is gone.

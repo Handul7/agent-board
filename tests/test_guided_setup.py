@@ -104,6 +104,13 @@ class TerminalTests(unittest.TestCase):
             self.assertRegex(terminal.explain(ValueError("보드 모델을 확인해 주세요.")), r"^[ -~]+$")
             self.assertEqual(terminal.explain(ValueError("something else")), "something else")
 
+    def test_enter_takes_the_default_and_no_terminal_means_no(self):
+        for answer, default, expected in (("", True, True), ("", False, False), ("y", False, True), ("n", True, False)):
+            with mock.patch("builtins.input", return_value=answer):
+                self.assertEqual(terminal.ask("?", "?", default), expected)
+        with mock.patch("builtins.input", side_effect=EOFError):
+            self.assertFalse(terminal.ask("?", "?"))
+
     def test_a_problem_is_one_message_without_a_traceback(self):
         with self.assertRaises(SystemExit) as caught:
             terminal.run(mock.Mock(side_effect=RuntimeError("Connect a board.")))
