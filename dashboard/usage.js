@@ -15,11 +15,13 @@ function usageNote(item) {
 }
 
 function boardUsage(tools, round) {
-  const shown = tools.slice(0, 3).map((tool, index) => {
+  const shown = tools.map((tool, index) => {
+    if (!tool.windows.length) return {name:tool.name, left:null, note:"No data yet", color:"#9c9bde"};
     const item = usageTightest(tool);
     return {name:tool.name, left:item.left, note:usageNote(item),
       color:item.left <= USAGE_LOW ? "#ffa552" : USAGE_COLORS[index]};
   });
+  const percent = (tool, unit) => tool.left === null ? "--" : tool.left + unit;
   const make = (tag, attributes, text) => {
     const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
     for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
@@ -28,7 +30,7 @@ function boardUsage(tools, round) {
   };
   const side = round ? 466 : 480;
   const svg = make("svg", {viewBox:`0 0 ${side} ${side}`, class:"board-usage", role:"img",
-    "aria-label":shown.map(tool => `${tool.name} ${tool.left}%`).join(", ")});
+    "aria-label":shown.map(tool => `${tool.name} ${percent(tool, "%")}`).join(", ")});
   // A character of the board's font is 6 × 8 units, scaled by its size.
   const text = (value, x, y, size, fill, anchor = "start") => {
     const width = value.length * 6 * size - size;
@@ -36,12 +38,11 @@ function boardUsage(tools, round) {
       textLength:width, lengthAdjust:"spacingAndGlyphs"}, value));
   };
   if (!round) {
-    const pitch = shown.length === 3 ? 126 : 150;
     text("Quota left", 240, 34, 3, "#57f0e7", "middle");
     shown.forEach((tool, index) => {
-      const y = 84 + (378 - pitch * shown.length) / 2 + index * pitch;
-      text(tool.name, 46, y + 16, 3, tool.color);
-      text(`${tool.left}%`, 430, y, 5, tool.color, "end");
+      const y = 84 + index * 126;
+      text(tool.name, 46, y + 8, 4, tool.color);
+      text(percent(tool, "%"), 430, y, 5, tool.color, "end");
       svg.append(make("rect", {x:46, y:y + 50, width:384, height:14, fill:"#21263a"}));
       svg.append(make("rect", {x:46, y:y + 50, width:3.84 * tool.left, height:14, fill:tool.color}));
       text(tool.note, 46, y + 74, 2, "#9c9bde");
@@ -55,24 +56,12 @@ function boardUsage(tools, round) {
     if (tool.left) svg.append(make("circle", {...ring, stroke:tool.color, "stroke-linecap":"round", pathLength:100,
       "stroke-dasharray":`${tool.left} 100`, transform:"rotate(-90 233 233)"}));
   });
-  const full = shown.length === 3;
-  text("Quota left", 233, full ? 110 : 92, 2, "#57f0e7", "middle");
-  if (full) {
-    shown.forEach((tool, index) => {
-      const y = 158 + index * 64;
-      text(tool.name, 116, y, 2, tool.color);
-      text(tool.note.replace(/^.*(?=resets)/, ""), 116, y + 22, 2, "#9c9bde");
-      text(String(tool.left), 350, y, 5, tool.color, "end");
-    });
-    return svg;
-  }
-  const single = shown.length === 1;
-  const size = single ? 9 : 5, name = single ? 4 : 3, block = 8 * (size + name + 2) + 18;
+  text("Quota left", 233, 108, 2, "#57f0e7", "middle");
   shown.forEach((tool, index) => {
-    const y = 233 + (single ? 0 : 12) - (block * shown.length + 22 * (shown.length - 1)) / 2 + index * (block + 22);
-    text(tool.name, 233, y, name, tool.color, "middle");
-    text(`${tool.left}%`, 233, y + 8 * name + 10, size, tool.color, "middle");
-    text(tool.note, 233, y + 8 * (name + size) + 18, 2, "#9c9bde", "middle");
+    const y = 156 + index * 64;
+    text(tool.name, 116, y, 3, tool.color);
+    text(tool.note.replace(/^.*(?=resets)/, ""), 116, y + 28, 2, "#9c9bde");
+    text(percent(tool, ""), 350, y + 2, 5, tool.color, "end");
   });
   return svg;
 }
@@ -97,7 +86,8 @@ function renderUsage(tools) {
     const card = element("div", "usage-card");
     const head = element("div", "usage-head");
     head.append(element("strong", "", tool.name),
-      element("span", "", boardPhrase`${usageReset.format(new Date(tool.time * 1000))} 기준`));
+      element("span", "", tool.windows.length
+        ? boardPhrase`${usageReset.format(new Date(tool.time * 1000))} 기준` : boardText("아직 기록이 없어요.")));
     card.append(head, ...tool.windows.map(item => {
       const line = element("div", "usage-line" + (item.left <= USAGE_LOW ? " low" : ""));
       const meter = element("meter");

@@ -65,6 +65,9 @@ int main() {
   CHECK(!strcmp(note, "Week resets 15m"));
   usageNote(note, report.tools[1], 1798270800);
   CHECK(!strcmp(note, "Full"));
+  CHECK(report.read("Gemini,-,0,-;GPT,0,0,5h") && !report.tools[0].known() && report.tools[1].known());
+  usageNote(note, report.tools[0], 1798270800);
+  CHECK(!strcmp(note, "No data yet"));
   // A quarter ring is filled clockwise from the top, and an empty one is only the track.
   uint16_t color = 0;
   CHECK(report.read("a,25,0,5h;b,0,0,5h"));

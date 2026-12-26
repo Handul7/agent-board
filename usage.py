@@ -19,15 +19,15 @@ import screen_layout
 
 FILE = "usage.json"
 CLAUDE_FILE = "usage-claude.json"
-CODEX, CLAUDE, ANTIGRAVITY = "Codex", "Claude", "Antigravity"
-TOOLS = CODEX, CLAUDE, ANTIGRAVITY  # Display order. The board shows three.
+GEMINI, CLAUDE, GPT = "Gemini", "Claude", "GPT"  # Through Antigravity, Claude Code and Codex.
+TOOLS = GEMINI, CLAUDE, GPT  # Display order. The board shows three.
 READ_SECONDS = 60
 ANTIGRAVITY_SECONDS = 15 * 60  # `agy usage` takes seconds and asks Google, so only after new activity.
 KEEP_SECONDS = 14 * 86400
 CODEX_RECORDS = 12
 TAIL_BYTES = 256 * 1024
-DEMO = {CODEX: ((300, 72, 2.5), (10080, 58, 74)), CLAUDE: ((300, 16, 1.2), (10080, 64, 98)),
-        ANTIGRAVITY: ((300, 100, 0), (10080, 91, 120))}
+DEMO = {GEMINI: ((300, 100, 0), (10080, 91, 120)), CLAUDE: ((300, 16, 1.2), (10080, 64, 98)),
+        GPT: ((300, 72, 2.5), (10080, 58, 74))}
 
 
 def number(value):
@@ -113,9 +113,11 @@ def record_claude(state_dir, payload, now=None):
 
 
 def antigravity_windows(answer):
-    """The tightest five-hour and weekly limit among Antigravity's model groups."""
+    """The five-hour and weekly limit of the Gemini models. The other group is Antigravity's Claude and GPT."""
     tightest = {}
     for group in answer["command"]["data"]["groups"]:
+        if "gemini" not in group["name"].lower():
+            continue
         for bucket in group["buckets"]:
             minutes = {"5h": 300, "weekly": 10080}.get(bucket.get("window"))
             left = number(bucket.get("remaining_fraction"))
@@ -171,9 +173,9 @@ class Collector:
         now = time.time() if now is None else now
         saved = agent_hub.read_json(self.state_dir / FILE)
         tools = dict(saved)
-        for name, read in ((CODEX, lambda: read_codex(self.codex_root)),
+        for name, read in ((GPT, lambda: read_codex(self.codex_root)),
                            (CLAUDE, lambda: agent_hub.read_json(self.state_dir / CLAUDE_FILE)),
-                           (ANTIGRAVITY, lambda: self.antigravity(saved.get(ANTIGRAVITY), now))):
+                           (GEMINI, lambda: self.antigravity(saved.get(GEMINI), now))):
             try:
                 found = read()
             except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
@@ -207,25 +209,27 @@ def demo(now):
 
 
 def current(saved, now=None):
-    """Tools with usable numbers, in display order. A window whose reset has passed is full again."""
+    """Every tool in display order, without windows when nothing is known. Empty when no tool has numbers.
+
+    A window whose reset has passed is full again.
+    """
     now = time.time() if now is None else now
     tools = []
     for name in TOOLS:
+        windows, read = [], 0
         entry = saved.get(name)
         try:
-            if not entry or now - entry["time"] > KEEP_SECONDS:
-                continue
-            windows = []
-            for item in entry["windows"]:
-                passed = 0 < item["resets"] <= now
-                windows.append({"label": window_label(item["minutes"]),
-                                "left": 100 if passed else round(item["left"]),
-                                "resets": 0 if passed else item["resets"]})
+            if entry and now - entry["time"] <= KEEP_SECONDS:
+                read = entry["time"]
+                for item in entry["windows"]:
+                    passed = 0 < item["resets"] <= now
+                    windows.append({"label": window_label(item["minutes"]),
+                                    "left": 100 if passed else round(item["left"]),
+                                    "resets": 0 if passed else item["resets"]})
         except (KeyError, TypeError, ValueError):
-            continue
-        if windows:
-            tools.append({"name": name, "windows": windows, "time": entry["time"]})
-    return tools
+            windows = []
+        tools.append({"name": name, "windows": windows, "time": read})
+    return tools if any(tool["windows"] for tool in tools) else []
 
 
 def load(state_dir, now=None):
@@ -238,9 +242,9 @@ def tightest(tool):
 
 
 def encode(tools):
-    """Board frame: name,percent left,reset time,window for each tool."""
+    """Board frame: name,percent left,reset time,window for each tool. A percent of - is not known."""
     parts = []
-    for tool in tools[:3]:
-        item = tightest(tool)
+    for tool in tools:
+        item = tightest(tool) if tool["windows"] else {"left": "-", "resets": 0, "label": "-"}
         parts.append(f'{tool["name"]},{item["left"]},{item["resets"]},{item["label"]}')
     return f"={';'.join(parts)}\n".encode("ascii")

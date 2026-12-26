@@ -508,6 +508,7 @@ const boardEnglish = Object.freeze({
   "5시간": "5 hours",
   "주간": "Weekly",
   "월간": "Monthly",
+  "아직 기록이 없어요.": "No data yet",
   "{0} 기준": "as of {0}",
   "{0}% 남음": "{0}% left",
   "{0} 초기화": "resets {0}"

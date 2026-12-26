@@ -11,11 +11,14 @@
 // Remaining quota per agent tool, shown while nothing is running.
 struct UsageReport {
   static constexpr uint8_t kCapacity = 3;
+  static constexpr uint8_t kUnknown = 255;
   struct Tool {
     char name[13] = {};
     char window[6] = {};
     uint8_t left = 0;
     uint32_t resets = 0;
+
+    bool known() const { return left <= 100; }
 
     bool operator==(const Tool &other) const {
       return left == other.left && resets == other.resets && !strcmp(name, other.name) &&
@@ -39,7 +42,7 @@ struct UsageReport {
     return length;
   }
 
-  // name,percent left,reset time,window;...
+  // name,percent left,reset time,window;...  A percent of - is not known yet.
   bool read(const char *frame) {
     UsageReport next;
     while (*frame) {
@@ -47,7 +50,7 @@ struct UsageReport {
       auto &tool = next.tools[next.count++];
       uint32_t left = 0;
       if (!readWord(frame, tool.name, sizeof(tool.name)) || *frame++ != ',' ||
-          !BoardOverview::readUnsigned(frame, 100, left) || *frame++ != ',' ||
+          !(*frame == '-' ? ++frame, left = kUnknown : BoardOverview::readUnsigned(frame, 100, left)) || *frame++ != ',' ||
           !BoardOverview::readUnsigned(frame, UINT32_MAX, tool.resets) || *frame++ != ',' ||
           !readWord(frame, tool.window, sizeof(tool.window)))
         return false;
@@ -67,10 +70,20 @@ constexpr uint8_t kUsageLowPercent = 20;
 
 inline uint16_t usageColor(const UsageReport &report, uint8_t index) {
   constexpr uint16_t colors[] = {0x667F, 0xB4DF, 0x7F14};
+  if (!report.tools[index].known()) return kUsageNote;
   return report.tools[index].left <= kUsageLowPercent ? kUsageLow : colors[index];
 }
 
+inline void usagePercent(char (&out)[5], const UsageReport::Tool &tool, const char *unit) {
+  if (tool.known()) snprintf(out, sizeof(out), "%u%s", unsigned(tool.left), unit);
+  else strcpy(out, "--");
+}
+
 inline void usageNote(char (&out)[28], const UsageReport::Tool &tool, uint32_t now) {
+  if (!tool.known()) {
+    strcpy(out, "No data yet");
+    return;
+  }
   if (now < 1700000000 || tool.resets <= now) {
     snprintf(out, sizeof(out), tool.left == 100 ? "Full" : "%s limit", tool.window);
     return;
@@ -111,8 +124,9 @@ struct UsageRing {
 inline UsageRing usageRing(const UsageReport &report, uint8_t index) {
   constexpr int kOuter = 214, kStroke = 16, kGap = 6;
   const int radius = kOuter - index * (kStroke + kGap);
-  const float turn = report.tools[index].left * 2 * float(M_PI) / 100;
-  return {radius, radius - kStroke, std::sin(turn), -std::cos(turn), report.tools[index].left,
+  const uint8_t left = report.tools[index].known() ? report.tools[index].left : 0;
+  const float turn = left * 2 * float(M_PI) / 100;
+  return {radius, radius - kStroke, std::sin(turn), -std::cos(turn), left,
           usageColor(report, index)};
 }
 
@@ -130,53 +144,33 @@ void drawUsage(Canvas &canvas, const UsageReport &report, bool round, uint32_t n
     UsageRing rings[UsageReport::kCapacity];
     for (uint8_t i = 0; i < report.count; ++i) rings[i] = usageRing(report, i);
     canvas.rings(rings, report.count, dx, dy);
-    const auto centered = [&](const char *text, int y, int size, uint16_t color) {
-      canvas.text(text, ((kMiddle - width(text, size) / 2) & ~1) + dx, y + dy, size, color);
-    };
-    const bool full = report.count == UsageReport::kCapacity;
-    centered("Quota left", full ? 110 : 92, 2, kUsageTitle);
-    if (full) {
-      constexpr int kRow = 64, kLeft = 116, kRight = 350;
-      for (uint8_t i = 0; i < report.count; ++i) {
-        const int y = kMiddle - kRow * 3 / 2 + 21 + i * kRow;
-        const uint16_t color = usageColor(report, i);
-        snprintf(percent, sizeof(percent), "%u", unsigned(report.tools[i].left));
-        usageNote(note, report.tools[i], now);
-        canvas.text(report.tools[i].name, kLeft + dx, y + dy, 2, color);
-        // The window's name does not fit beside the number.
-        const char *reset = strstr(note, "resets");
-        canvas.text(reset ? reset : note, kLeft + dx, y + 22 + dy, 2, kUsageNote);
-        canvas.text(percent, ((kRight - width(percent, 5)) & ~1) + dx, y + dy, 5, color);
-      }
-      return;
-    }
-    const bool single = report.count == 1;
-    const int size = single ? 9 : 5, name = single ? 4 : 3, block = 8 * (size + name + 2) + 18;
-    const int gap = 22;
-    int y = kMiddle + (single ? 0 : 12) - (block * report.count + gap * (report.count - 1)) / 2;
-    for (uint8_t i = 0; i < report.count; ++i, y += block + gap) {
+    constexpr int kRow = 64, kLeft = 116, kRight = 350;
+    canvas.text("Quota left", ((kMiddle - width("Quota left", 2) / 2) & ~1) + dx, 108 + dy, 2, kUsageTitle);
+    for (uint8_t i = 0; i < report.count; ++i) {
+      const auto &tool = report.tools[i];
+      const int y = 156 + i * kRow;
       const uint16_t color = usageColor(report, i);
-      const int top = y & ~1;
-      snprintf(percent, sizeof(percent), "%u%%", unsigned(report.tools[i].left));
-      usageNote(note, report.tools[i], now);
-      centered(report.tools[i].name, top, name, color);
-      centered(percent, top + 8 * name + 10, size, color);
-      centered(note, top + 8 * (name + size) + 18, 2, kUsageNote);
+      usagePercent(percent, tool, "");
+      usageNote(note, tool, now);
+      canvas.text(tool.name, kLeft + dx, y + dy, 3, color);
+      // The window's name does not fit beside the number.
+      const char *reset = strstr(note, "resets");
+      canvas.text(reset ? reset : note, kLeft + dx, y + 28 + dy, 2, kUsageNote);
+      canvas.text(percent, ((kRight - width(percent, 5)) & ~1) + dx, y + 2 + dy, 5, color);
     }
     return;
   }
   constexpr int kLeft = 46, kWidth = 384;
-  const int pitch = report.count == UsageReport::kCapacity ? 126 : 150;
   canvas.text("Quota left", ((240 - width("Quota left", 3) / 2) & ~1) + dx, 34 + dy, 3, kUsageTitle);
-  int y = (84 + (3 * 126 - pitch * report.count) / 2) & ~1;
-  for (uint8_t i = 0; i < report.count; ++i, y += pitch) {
+  for (uint8_t i = 0; i < report.count; ++i) {
+    const int y = 84 + i * 126;
     const auto &tool = report.tools[i];
     const uint16_t color = usageColor(report, i);
-    snprintf(percent, sizeof(percent), "%u%%", unsigned(tool.left));
+    usagePercent(percent, tool, "%");
     usageNote(note, tool, now);
-    canvas.text(tool.name, kLeft + dx, y + 16 + dy, 3, color);
+    canvas.text(tool.name, kLeft + dx, y + 8 + dy, 4, color);
     canvas.text(percent, ((kLeft + kWidth - width(percent, 5)) & ~1) + dx, y + dy, 5, color);
-    const int filled = tool.left ? std::max(4, (kWidth * tool.left / 100) & ~1) : 0;
+    const int filled = tool.known() && tool.left ? std::max(4, (kWidth * tool.left / 100) & ~1) : 0;
     if (filled) canvas.bar(kLeft + dx, y + 50 + dy, filled, 14, color);
     if (filled < kWidth) canvas.bar(kLeft + filled + dx, y + 50 + dy, kWidth - filled, 14, kUsageTrack);
     canvas.text(note, kLeft + dx, y + 74 + dy, 2, kUsageNote);

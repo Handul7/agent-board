@@ -36,11 +36,11 @@ class UsageTests(unittest.TestCase):
         self.assertIsNone(usage.read_codex(self.root / "missing"))
 
     def test_a_passed_reset_is_full_and_old_numbers_disappear(self):
-        saved = {"Codex": {"time": NOW, "windows": [usage.window(300, 3, NOW + 60), usage.window(10080, 40, NOW + 9000)]},
+        saved = {"GPT": {"time": NOW, "windows": [usage.window(300, 3, NOW + 60), usage.window(10080, 40, NOW + 9000)]},
                  "Claude": {"time": NOW - usage.KEEP_SECONDS - 1, "windows": [usage.window(300, 3, 0)]},
-                 "Antigravity": {"time": "broken", "windows": []}}
-        self.assertEqual(usage.encode(usage.current(saved, NOW)), f"=Codex,3,{NOW + 60},5h\n".encode())
-        self.assertEqual(usage.encode(usage.current(saved, NOW + 60)), f"=Codex,40,{NOW + 9000},Week\n".encode())
+                 "Gemini": {"time": "broken", "windows": []}}
+        self.assertEqual(usage.encode(usage.current(saved, NOW)), f"=Gemini,-,0,-;Claude,-,0,-;GPT,3,{NOW + 60},5h\n".encode())
+        self.assertEqual(usage.encode(usage.current(saved, NOW + 60)), f"=Gemini,-,0,-;Claude,-,0,-;GPT,40,{NOW + 9000},Week\n".encode())
         self.assertEqual(usage.encode(usage.current({}, NOW)), b"=\n")
 
     def test_claude_status_line_limits(self):
@@ -51,10 +51,10 @@ class UsageTests(unittest.TestCase):
         self.assertEqual(saved["time"], NOW)
         self.assertEqual([item["left"] for item in saved["windows"]], [76.5, 59])
 
-    def test_antigravity_reports_its_tightest_group(self):
+    def test_antigravity_reports_its_gemini_limits(self):
         bucket = lambda window, left: {"window": window, "remaining_fraction": left, "reset_time": "2026-12-31T15:19:48Z"}
-        answer = {"command": {"data": {"groups": [{"buckets": [bucket("weekly", .99), bucket("5h", 1)]},
-                                                  {"buckets": [bucket("weekly", .4), bucket("5h", 1)]}]}}}
+        answer = {"command": {"data": {"groups": [{"name": "Claude and GPT models", "buckets": [bucket("weekly", .1), bucket("5h", 0)]},
+                                                  {"name": "Gemini Models", "buckets": [bucket("weekly", .4), bucket("5h", 1)]}]}}}
         windows = usage.antigravity_windows(answer)
         self.assertEqual([(item["minutes"], item["left"]) for item in windows], [(300, 100), (10080, 40)])
         self.assertEqual(windows[1]["resets"], 1798730388)
@@ -73,7 +73,7 @@ class UsageTests(unittest.TestCase):
         self.assertEqual(read.call_count, 2)
 
     def test_a_failed_source_keeps_its_last_numbers(self):
-        old = {"Codex": {"time": NOW, "windows": [usage.window(300, 50, 0)]}}
+        old = {"GPT": {"time": NOW, "windows": [usage.window(300, 50, 0)]}}
         (self.root / usage.FILE).write_text(json.dumps(old))
         with mock.patch.object(usage, "read_codex", side_effect=OSError):
             usage.Collector(self.root, self.root, lambda: False).collect(NOW)
@@ -98,11 +98,11 @@ class UsageTests(unittest.TestCase):
         state.cards = mock.Mock(return_value=([], {}, [], 0, {"working": 0, "ready": 0, "attention": 0,
                                                               "complete": 0, "alerts": []}))
         (self.root / usage.FILE).write_text(json.dumps(
-            {"Codex": {"time": remote.time.time(), "windows": [usage.window(300, 50, 0)]}}))
+            {"GPT": {"time": remote.time.time(), "windows": [usage.window(300, 50, 0)]}}))
         old, packet = state.packet("square", 0, 3, 4, 4, True, 2)
         self.assertNotIn(b"\n=", packet)
         new, packet = state.packet("square", 0, 3, 4, 4, True, 2, 1)
-        self.assertTrue(packet.endswith(b"\n=Codex,50,0,5h\n"))
+        self.assertTrue(packet.endswith(b"\n=Gemini,-,0,-;Claude,-,0,-;GPT,50,0,5h\n"))
         self.assertNotEqual(old, new)
 
 
