@@ -2,16 +2,16 @@
 
 import json
 
-from button_mapping import ACTIONS as BUTTON_ACTIONS
-
-
-ACTIONS = BUTTON_ACTIONS[:-1]
+from button_mapping import ACTIONS as BUTTON_ACTIONS, code
 from screen_layout import write_json
+
+
+ACTIONS = tuple(action for action in BUTTON_ACTIONS if action != "rotate")
 
 
 LEGACY_SLOTS = ("tap", "doubleTap", "hold", "up", "down", "left", "right")
 SLOTS = (*LEGACY_SLOTS, "tapLeft", "tapRight")
-DEFAULT = dict(zip(SLOTS, ("none", "first", "connection", "alerts", "home", "next", "previous",
+DEFAULT = dict(zip(SLOTS, ("none", "usage", "connection", "alerts", "home", "next", "previous",
                            "previous", "next")))
 DEAD_ZONE_PERCENT = 4
 
@@ -50,12 +50,14 @@ def save(state_dir, board, mapping):
 
 def encode(mapping, version=3):
     slots = SLOTS if version >= 2 else LEGACY_SLOTS
+    if version < 5:
+        mapping = {slot: "first" if action == "usage" else action for slot, action in mapping.items()}
     if version < 4:
         fallback = {"up": "next", "down": "previous"}
         mapping = {
-            slot: fallback.get(slot, "first" if action == "home" else "none") if action in ACTIONS[7:] else action
+            slot: fallback.get(slot, "first" if action == "home" else "none") if action in ("home", "alerts") else action
             for slot, action in mapping.items()
         }
-    actions = "".join(str(ACTIONS.index(mapping[slot])) for slot in slots)
+    actions = "".join(code(mapping[slot]) for slot in slots)
     zone = f",{DEAD_ZONE_PERCENT}" if version >= 3 else ""
     return f"${actions}{zone}\n".encode("ascii")

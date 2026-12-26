@@ -238,6 +238,7 @@ const boardEnglish = Object.freeze({
   "이전 채팅": "Previous chat",
   "Wi-Fi 설정 화면": "Wi-Fi setup",
   "첫 채팅": "First chat",
+  "남은 사용량을 바로 열려면 펌웨어 업데이트가 필요해요.": "Update the firmware to open the quota directly.",
   "연결 상태 화면": "Connection screen",
   "GPIO18 짧게": "GPIO18 short press",
   "GPIO18 길게": "GPIO18 long press",

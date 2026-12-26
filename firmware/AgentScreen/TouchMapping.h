@@ -9,7 +9,7 @@ struct TouchMapping {
   static constexpr uint8_t kLegacySize = static_cast<uint8_t>(Gesture::TapLeft);
   static constexpr uint8_t kMaxFrameSize = kSize + 3;
   static constexpr uint8_t kDefaultDeadZone = 4;
-  Action actions[kSize] = {Action::None, Action::First, Action::Connection, Action::Alerts,
+  Action actions[kSize] = {Action::None, Action::Usage, Action::Connection, Action::Alerts,
                           Action::Home, Action::Next, Action::Previous, Action::Previous, Action::Next};
   uint8_t deadZone = kDefaultDeadZone;
 
@@ -26,8 +26,8 @@ struct TouchMapping {
     TouchMapping next;
     const size_t actionCount = hasDeadZone ? kSize : length;
     for (size_t i = 0; i < actionCount; ++i) {
-      if (frame[i] < '0' || frame[i] > '0' + static_cast<uint8_t>(Action::Alerts)) return false;
       next.actions[i] = static_cast<Action>(frame[i] - '0');
+      if (next.actions[i] > Action::Usage || next.actions[i] == Action::Rotate) return false;
     }
     next.actions[static_cast<uint8_t>(Gesture::Tap)] = Action::None;
     if (hasDeadZone) {

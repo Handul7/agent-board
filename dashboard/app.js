@@ -6,11 +6,11 @@ const VARIANTS = {
 const SIZES = {face:[4,21],name:[2,7],title:[45,110],status:[2,7]};
 const DEFAULT_BUTTONS = {userShort:"next",userLong:"wifi",bootShort:"previous",bootLong:"connection",powerShort:"rotate"};
 const BUTTONS = Object.keys(DEFAULT_BUTTONS);
-const DEFAULT_TOUCH = {tap:"none",doubleTap:"first",hold:"connection",up:"alerts",down:"home",left:"next",right:"previous",tapLeft:"previous",tapRight:"next"};
+const DEFAULT_TOUCH = {tap:"none",doubleTap:"usage",hold:"connection",up:"alerts",down:"home",left:"next",right:"previous",tapLeft:"previous",tapRight:"next"};
 const TOUCH_DEAD_ZONE_PERCENT = 4;
 const TOUCH_LABELS = {tapLeft:boardText("왼쪽 터치"),tapRight:boardText("오른쪽 터치"),doubleTap:boardText("두 번 터치"),hold:boardText("길게 누르기"),up:boardText("위로 스와이프"),down:boardText("아래로 스와이프"),left:boardText("왼쪽으로 스와이프"),right:boardText("오른쪽으로 스와이프")};
 const ACTIONS = {none:boardText("동작 없음"),next:boardText("다음 채팅"),previous:boardText("이전 채팅"),wifi:boardText("Wi-Fi 설정 화면"),first:boardText("첫 채팅"),
-  connection:boardText("연결 상태 화면"),pair:boardText("블루투스 페어링"),home:boardText("전체 현황"),alerts:boardText("최근 알림")};
+  connection:boardText("연결 상태 화면"),pair:boardText("블루투스 페어링"),home:boardText("전체 현황"),alerts:boardText("최근 알림"),usage:boardText("남은 사용량")};
 const DEFAULT_POWER = {mode:"on",brightness:55,on:480,off:1380,idle:120};
 const BLE_SERVICE = "87347a44-f791-4c5b-8d8c-45366063c2a9";
 const BLE_INFO = "dd5db409-456d-4c51-ba0d-7767606a9867";
@@ -127,6 +127,7 @@ class BoardView {
     this.previewBadge = null;
     this.previewMode = "live";
     this.previewPage = "focus";
+    this.previewUsage = false;
     this.previewState = "READY";
     this.activeEditor = null;
     this.saved = clone(config.defaults);
@@ -333,6 +334,7 @@ class BoardView {
         button.addEventListener("click", () => {
           this.resetPreviewInput();
           this[field] = button.dataset[field];
+          this.previewUsage = false;
           this.paint();
         });
       }
@@ -425,6 +427,8 @@ class BoardView {
   }
   previewAction(gesture, action) {
     const panel = Boolean(PREVIEW_PANELS[this.previewPage]);
+    const usageOpen = this.previewUsage;
+    this.previewUsage = false;
     this.gestureResult = [TOUCH_LABELS[gesture] || boardText("가운데 터치"), ACTIONS[action]].join(" · ");
     if (this.previewPage === "pairing" && action !== "pair") {
       this.gestureResult = boardText("페어링을 닫으려면 한 번 탭하세요.");
@@ -433,6 +437,9 @@ class BoardView {
         : action === "previous" ? -1 : this.previewPage === "agent" ? 1 : 0;
       this.step(amount);
       return;
+    } else if (action === "usage") {
+      this.previewPage = "focus";
+      this.previewUsage = !usageOpen;
     } else if (["home", "alerts"].includes(action)) {
       this.previewPage = action === "home" && this.previewPage === "home" ? "focus" : action;
     } else if (PANEL_ACTION[action]) {
@@ -1110,7 +1117,7 @@ class BoardView {
     $(".summary-working", home).textContent = `${STATE_LABELS.WORKING} ${working}`;
     $(".summary-ready", home).textContent = `${STATE_LABELS.READY} ${ready}`;
     // An idle board shows the remaining quota instead of a character.
-    paintUsage(home, this.id, focused && highlight === "ready" && (design || this.data.usageVersion));
+    paintUsage(home, this.id, focused && (highlight === "ready" || (design && this.previewUsage)) && (design || this.data.usageVersion));
   }
   paintBoardAlerts(events, hasAttention) {
     this.screen.dataset.state = hasAttention ? "attention" : "offline";
@@ -1154,6 +1161,8 @@ class BoardView {
     $(".touch-state", this.root).textContent = dirty ? boardText("제스처를 편집 중이에요.")
       : method && !touchVersion ? boardText("연결된 보드에 제스처를 지원하는 펌웨어가 필요해요.")
       : method && touchVersion < 4 ? boardText("전체 현황·최근 알림에 쓰는 새 제스처에는 펌웨어 업데이트가 필요해요.")
+      : method && touchVersion < 5 && touchSaved && Object.values(this.savedTouch).includes("usage")
+      ? boardText("남은 사용량을 바로 열려면 펌웨어 업데이트가 필요해요.")
       : touchApplied ? boardText("보드 제스처 적용 확인")
       : touchSaved ? boardText("저장됨 · 보드 적용 대기")
       : method ? boardText("제스처 적용 대기") : boardText("보드가 연결되면 저장한 제스처가 전송돼요.");
@@ -1186,6 +1195,8 @@ class BoardView {
       ? boardText("버튼으로 회전하려면 펌웨어 업데이트가 필요해요.")
       : method && buttonsVersion < 2 && Object.values(this.savedButtons).some(value => ["home", "alerts"].includes(value))
       ? boardText("전체 현황·최근 알림을 버튼에서 열려면 펌웨어 업데이트가 필요해요.")
+      : method && buttonsVersion < 4 && Object.values(this.savedButtons).includes("usage")
+      ? boardText("남은 사용량을 바로 열려면 펌웨어 업데이트가 필요해요.")
       : buttonsApplied ? boardText("버튼 설정 적용 확인")
       : buttonsSaved ? method ? boardText("보드의 버튼 설정 응답 대기") : boardText("저장됨 · 보드 연결 대기")
       : boardText("기본 버튼 배정");

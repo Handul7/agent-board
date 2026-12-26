@@ -648,9 +648,9 @@ class Device(Handler):
             self.send(400)
             return
         applied = self.headers.get("If-None-Match", "")
-        buttons_version = {"1": 1, "2": 2, "3": 3}.get(self.headers.get("X-Board-Buttons"), 0)
+        buttons_version = {"1": 1, "2": 2, "3": 3, "4": 4}.get(self.headers.get("X-Board-Buttons"), 0)
         supports_priority = self.headers.get("X-Board-Priority") == "1"
-        touch_version = {"1": 1, "2": 2, "3": 3, "4": 4}.get(self.headers.get("X-Board-Touch"), 0)
+        touch_version = {"1": 1, "2": 2, "3": 3, "4": 4, "5": 5}.get(self.headers.get("X-Board-Touch"), 0)
         view_version = int(self.headers.get("X-Board-Views") == "1")
         if view_version and self.headers.get("X-Board-View-Hints") == "1":
             view_version = 2
@@ -726,8 +726,11 @@ def main():
             thread.start()
         if not options.demo:
             integration.start()
-            antigravity = next(source for source in agent_sources.HOOK_SOURCES if source.key == "antigravity")
-            collector = usage.Collector(state.state_dir, state.codex_root, lambda: antigravity.registered(state.state_dir))
+            claude, antigravity = (next(source for source in agent_sources.HOOK_SOURCES if source.key == key)
+                                   for key in ("claude", "antigravity"))
+            collector = usage.Collector(
+                state.state_dir, state.codex_root, lambda: antigravity.registered(state.state_dir),
+                lambda: claude.registered(state.state_dir) and claude.snapshot(state.state_dir)["seen"])
             threading.Thread(target=collector.run, args=(stop,), daemon=True).start()
             diagnostics = connection_log.ConnectionLog(state.state_dir / "connection.log", BOARD_ONLINE_SECONDS)
             threading.Thread(target=diagnostics.run, args=(state, stop), daemon=True).start()

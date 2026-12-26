@@ -6,7 +6,7 @@ from screen_layout import write_json
 
 
 SLOTS = ("userShort", "userLong", "bootShort", "bootLong", "powerShort")
-ACTIONS = ("none", "next", "previous", "wifi", "first", "connection", "pair", "home", "alerts", "rotate")
+ACTIONS = ("none", "next", "previous", "wifi", "first", "connection", "pair", "home", "alerts", "rotate", "usage")
 DEFAULT = dict(zip(SLOTS, ("next", "wifi", "previous", "connection", "rotate")))
 
 
@@ -30,14 +30,21 @@ def save(state_dir, board, mapping):
     write_json(state_dir / f"buttons-{board}.json", mapping)
 
 
+def code(action):
+    """One character per action: 0-9, then the characters that follow 9."""
+    return chr(ord("0") + ACTIONS.index(action))
+
+
 def encode(mapping):
-    return ("%" + "".join(str(ACTIONS.index(mapping[slot])) for slot in SLOTS) + "\n").encode("ascii")
+    return ("%" + "".join(code(mapping[slot]) for slot in SLOTS) + "\n").encode("ascii")
 
 
 def for_device(mapping, supports_display, version=1):
     unavailable = {}
     if not supports_display:
         unavailable["pair"] = "none"
+    if version < 4:
+        unavailable["usage"] = "first"
     if version < 3:
         unavailable["rotate"] = "none"
     if version < 2:

@@ -1,17 +1,20 @@
 """Remaining quota of the agent tools, from what the tools on this Mac already know.
 
-Codex notes its limits in its session records, Claude Code hands them to its status line
-(agent_reports.py) and Antigravity answers `agy usage`. No account or token is read here.
+Codex notes its limits in its session records. Claude Code hands them to its status line
+(agent_reports.py) and answers `claude -p /usage`, and Antigravity answers `agy usage`.
+No account or token is read here.
 """
 
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import time
+from zoneinfo import ZoneInfo
 
 import agent_hub
 import screen_layout
@@ -23,6 +26,7 @@ GEMINI, CLAUDE, GPT = "Gemini", "Claude", "GPT"  # Through Antigravity, Claude C
 TOOLS = CLAUDE, GEMINI, GPT  # Display order. The board shows three.
 READ_SECONDS = 60
 ANTIGRAVITY_SECONDS = 15 * 60  # `agy usage` takes seconds and asks Google, so only after new activity.
+CLAUDE_SECONDS = 5 * 60  # `claude -p /usage` uses no tokens. Also only after new activity.
 KEEP_SECONDS = 14 * 86400
 CODEX_RECORDS = 12
 TAIL_BYTES = 256 * 1024
@@ -112,6 +116,47 @@ def record_claude(state_dir, payload, now=None):
         screen_layout.write_json(state_dir / CLAUDE_FILE, {"time": now, "windows": windows})
 
 
+CLAUDE_LIMIT = re.compile(r"^Current (session|week \(all models\)): ([\d.]+)% used(?:.*\bresets (.+?) \(([\w/+-]+)\))?", re.M)
+
+
+def claude_reset(text, zone, now):
+    """Seconds since 1970 for "Jan 2, 2027 at 5pm", "Dec 27 at 12:30am" or "5pm". 0 when it reads otherwise."""
+    try:
+        here = datetime.fromtimestamp(now, ZoneInfo(zone))
+        day, _, clock = text.rpartition(" at ")
+        clock = datetime.strptime(clock.upper(), "%I:%M%p" if ":" in clock else "%I%p")
+        if not day:
+            found = here.replace(hour=clock.hour, minute=clock.minute, second=0, microsecond=0)
+            return int((found if found > here else found + timedelta(days=1)).timestamp())
+        dated = datetime.strptime(day if "," in day else f"{day}, {here.year}", "%b %d, %Y")
+        found = datetime(dated.year, dated.month, dated.day, clock.hour, clock.minute, tzinfo=here.tzinfo)
+        if "," not in day and found < here - timedelta(days=180):
+            found = found.replace(year=found.year + 1)
+        return int(found.timestamp())
+    except (ValueError, KeyError, OSError):
+        return 0
+
+
+def claude_answer(text, now):
+    return [window(300 if name == "session" else 10080, 100 - float(used), claude_reset(resets, zone, now) if resets else 0)
+            for name, used, resets, zone in CLAUDE_LIMIT.findall(text)]
+
+
+def find_cli(name):
+    return shutil.which(name, path=os.pathsep.join(
+        (str(Path.home() / ".local" / "bin"), "/opt/homebrew/bin", "/usr/local/bin")))
+
+
+def read_claude(cli, now):
+    # Without hooks, the question does not appear as a Claude Code task of its own.
+    result = subprocess.run([cli, "-p", "/usage", "--output-format", "json", "--no-session-persistence",
+                             "--settings", '{"disableAllHooks":true}'], stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=40, check=True, cwd=Path.home(),
+                            env={**os.environ, "DISABLE_AUTOUPDATER": "1"})
+    windows = claude_answer(json.loads(result.stdout)["result"], now)
+    return {"time": now, "windows": windows} if windows else None
+
+
 def antigravity_windows(answer):
     """The five-hour and weekly limit of the Gemini models. The other group is Antigravity's Claude and GPT."""
     tightest = {}
@@ -126,11 +171,6 @@ def antigravity_windows(answer):
                 if minutes not in tightest or entry["left"] < tightest[minutes]["left"]:
                     tightest[minutes] = entry
     return [tightest[minutes] for minutes in sorted(tightest)]
-
-
-def antigravity_cli():
-    return shutil.which("agy", path=os.pathsep.join(
-        (str(Path.home() / ".local" / "bin"), "/opt/homebrew/bin", "/usr/local/bin")))
 
 
 def read_antigravity(cli):
@@ -152,29 +192,47 @@ def antigravity_activity(root):
 
 
 class Collector:
-    def __init__(self, state_dir, codex_root, antigravity_connected):
+    def __init__(self, state_dir, codex_root, antigravity_connected, claude_seen=lambda: 0):
         self.state_dir = state_dir
         self.codex_root = codex_root
         self.antigravity_connected = antigravity_connected
         self.antigravity_asked = 0
+        self.claude_seen = claude_seen  # When Claude Code last reported something, or 0.
+        self.claude_asked = 0
 
     def antigravity(self, known, now):
         if now - self.antigravity_asked < ANTIGRAVITY_SECONDS or not self.antigravity_connected():
             return None
         if known and antigravity_activity(Path.home() / ".gemini") <= known.get("time", 0):
             return None
-        cli = antigravity_cli()
+        cli = find_cli("agy")
         if not cli:
             return None
         self.antigravity_asked = now
         return read_antigravity(cli)
+
+    def claude(self, known, now):
+        """The status line exists only in a terminal, so ask when the desktop app was used."""
+        latest = agent_hub.read_json(self.state_dir / CLAUDE_FILE)
+        if latest.get("time", 0) <= (known or {}).get("time", 0):
+            latest = None
+        if now - self.claude_asked < CLAUDE_SECONDS or self.claude_seen() <= (latest or known or {}).get("time", 0):
+            return latest
+        cli = find_cli("claude")
+        if not cli:
+            return latest
+        self.claude_asked = now
+        try:
+            return read_claude(cli, now) or latest
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            return latest
 
     def collect(self, now=None):
         now = time.time() if now is None else now
         saved = agent_hub.read_json(self.state_dir / FILE)
         tools = dict(saved)
         for name, read in ((GPT, lambda: read_codex(self.codex_root)),
-                           (CLAUDE, lambda: agent_hub.read_json(self.state_dir / CLAUDE_FILE)),
+                           (CLAUDE, lambda: self.claude(saved.get(CLAUDE), now)),
                            (GEMINI, lambda: self.antigravity(saved.get(GEMINI), now))):
             try:
                 found = read()

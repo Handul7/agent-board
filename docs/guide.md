@@ -7,6 +7,7 @@ The board shows **Ready**, **Working**, **Check** and **Done**. While nothing is
 | Do this | To |
 | --- | --- |
 | Tap the right or left half | Browse chats |
+| Double-tap | See the remaining quota at any time. Double-tap again to go back |
 | Swipe up | See recent alerts |
 | Swipe down | See the overview, and again for the main view |
 | Hold for a second | See the connection. Tap once to close it |
@@ -59,7 +60,7 @@ Start with `python3 remote_setup.py check`.
 | The dashboard does not open | `python3 remote_setup.py install` |
 | The board is not found | Use a cable that carries data. Hold **BOOT** while plugging in USB, then run `board` again |
 | An agent shows **Awaiting activity** | Start a new session in it and send a message. In Codex, trust the entries under **Hooks** first |
-| Claude quota is missing | It needs a Pro or Max plan and the `claude` command in Terminal. Your own status line is left alone and then no quota is shown |
+| Claude quota is missing | It needs a Pro or Max plan and an installed, signed-in `claude` command. Run `claude` in Terminal once to check |
 | The board is offline on Wi-Fi | Check that the Mac is awake. Hold the display to see whether the board waits for Wi-Fi, its address, the clock or the host |
 
 ## Your data

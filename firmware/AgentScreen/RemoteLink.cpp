@@ -188,8 +188,8 @@ void poll(const char *previous, uint32_t selected) {
            static_cast<unsigned long>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1024));
   request.addHeader("X-Board-Net", netHeader);
   request.addHeader("Authorization", String("Bearer ") + settings.token);
-  request.addHeader("X-Board-Buttons", "3");
-  request.addHeader("X-Board-Touch", "4");
+  request.addHeader("X-Board-Buttons", "4");
+  request.addHeader("X-Board-Touch", "5");
   request.addHeader("X-Board-Priority", "1");
   char linkHeader[80];
   snprintf(linkHeader, sizeof(linkHeader), "%08lx,%u,%lu,%u,%lu,%d,%d",

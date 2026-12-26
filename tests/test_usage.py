@@ -5,6 +5,8 @@ from pathlib import Path
 from unittest import mock
 
 import agent_hub
+import button_mapping
+import touch_mapping
 import agent_sources
 import remote
 import usage
@@ -61,7 +63,7 @@ class UsageTests(unittest.TestCase):
 
     def test_antigravity_is_asked_only_after_new_activity(self):
         collector = usage.Collector(self.root, self.root, lambda: True)
-        with mock.patch.object(usage, "antigravity_cli", return_value="agy"), \
+        with mock.patch.object(usage, "find_cli", return_value="agy"), \
                 mock.patch.object(usage, "read_antigravity", return_value={"time": NOW, "windows": [1]}) as read, \
                 mock.patch.object(usage, "antigravity_activity", return_value=NOW - 5):
             self.assertTrue(collector.antigravity(None, NOW))
@@ -71,6 +73,48 @@ class UsageTests(unittest.TestCase):
             collector.antigravity_connected = lambda: False
             self.assertIsNone(collector.antigravity(None, NOW + 90000))
         self.assertEqual(read.call_count, 2)
+
+    def test_claude_answers_its_limits_without_a_terminal(self):
+        text = ("You are using your subscription\n\nCurrent session: 5% used · 2h 46m of 5h · resets Dec 27 at 12:30am (Asia/Seoul)\n"
+                "Current week (all models): 7.5% used · day 1 of 7 · resets Jan 2, 2027 at 5pm (Asia/Seoul)\n"
+                "Current week (Fable): 40% used · resets Jan 2, 2027 at 5pm (Asia/Seoul)\n\n  88%  Review sessions")
+        now = 1798290000  # Dec 26, 2026 22:00 in Seoul.
+        self.assertEqual(usage.claude_answer(text, now), [usage.window(300, 95, 1798299000), usage.window(10080, 92.5, 1798876800)])
+        self.assertEqual(usage.claude_reset("12:30am", "Asia/Seoul", now), 1798299000)
+        self.assertEqual(usage.claude_reset("Jan 2 at 5pm", "Asia/Seoul", now), 1798876800)
+        self.assertEqual(usage.claude_reset("soon", "Asia/Seoul", now), 0)
+        self.assertEqual(usage.claude_answer("Not signed in", now), [])
+        self.assertEqual(usage.claude_answer("Current session: 0% used", now), [usage.window(300, 100, 0)])
+
+    def test_claude_is_asked_only_after_new_activity(self):
+        seen = NOW - 5
+        collector = usage.Collector(self.root, self.root, lambda: False, lambda: seen)
+        with mock.patch.object(usage, "find_cli", return_value="claude"), \
+                mock.patch.object(usage, "read_claude", side_effect=lambda cli, now: {"time": now, "windows": [1]}) as read:
+            self.assertEqual(collector.claude(None, NOW)["time"], NOW)
+            self.assertIsNone(collector.claude({"time": NOW}, NOW + 5000))
+            seen = NOW + 5010
+            self.assertEqual(collector.claude({"time": NOW}, NOW + 5020)["time"], NOW + 5020)
+            seen = NOW + 5030
+            self.assertIsNone(collector.claude({"time": NOW + 5020}, NOW + 5040))
+            # A terminal has just said it, so there is nothing to ask.
+            (self.root / usage.CLAUDE_FILE).write_text(json.dumps({"time": seen + 1, "windows": [2]}))
+            self.assertEqual(collector.claude({"time": NOW + 5020}, NOW + 9000)["windows"], [2])
+            self.assertEqual(read.call_count, 2)
+            read.side_effect = OSError
+            seen = NOW + 9000
+            self.assertEqual(collector.claude({"time": NOW + 5020}, NOW + 9010)["windows"], [2])
+
+    def test_older_firmware_receives_an_action_it_knows(self):
+        touch = dict(touch_mapping.DEFAULT, up="alerts")
+        self.assertEqual(touch_mapping.encode(touch, 5), b"$0:5871221,4\n")
+        self.assertEqual(touch_mapping.encode(touch, 4), b"$045871221,4\n")
+        self.assertNotIn(b":", touch_mapping.encode(touch, 1))
+        with self.assertRaises(ValueError):
+            touch_mapping.validate(dict(touch, up="rotate"))
+        buttons = dict(button_mapping.DEFAULT, bootLong="usage")
+        self.assertEqual(button_mapping.encode(button_mapping.for_device(buttons, True, 4)), b"%132:9\n")
+        self.assertEqual(button_mapping.encode(button_mapping.for_device(buttons, True, 3)), b"%13249\n")
 
     def test_a_failed_source_keeps_its_last_numbers(self):
         old = {"GPT": {"time": NOW, "windows": [usage.window(300, 50, 0)]}}

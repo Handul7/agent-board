@@ -641,9 +641,11 @@ void drawFocus(uint32_t now, uint8_t state, const Roster::Card &card, uint16_t c
 const char *connectionStage();
 const char *drawnHomeStage = "";
 
-// Character view shows the remaining quota while no task needs the screen.
+// Character view shows the remaining quota while no task needs the screen, or when asked for it.
+bool usageAsked = false;
+
 bool usageShown(uint8_t state) {
-  return page == BoardView::Focus && liveMode && !state && usage.count;
+  return page == BoardView::Focus && liveMode && usage.count && (!state || usageAsked);
 }
 
 struct PanelCanvas {
@@ -695,12 +697,12 @@ bool usageNotesChanged() {
   return true;
 }
 
-void drawUsageHome() {
+void drawUsageHome(uint8_t state, uint16_t count) {
   usageNotesChanged();
   if (!kRound) drawStatusFrame((kStatuses[0].color & 0xF7DE) >> 1);
   PanelCanvas canvas;
   drawUsage(canvas, usage, kRound, time(nullptr));
-  focusDrawn = {true, false, 0, 0, 0};
+  focusDrawn = {true, false, state, count, 0};
 }
 
 void drawHome(uint32_t now) {
@@ -720,7 +722,7 @@ void drawHome(uint32_t now) {
   const auto card = featuredCard(state, now);
   const uint16_t primary = primaryCount(counts, state);
   if (usageShown(state)) {
-    drawUsageHome();
+    drawUsageHome(state, primary);
     return;
   }
   if (page == BoardView::Focus) {
@@ -856,11 +858,12 @@ void redrawContent(uint32_t now) {
     const uint8_t state = homeStatus(counts);
     const auto card = featuredCard(state, now);
     if (page == BoardView::Focus) {
-      if (state != focusDrawn.state || primaryCount(counts, state) != focusDrawn.count) {
+      const bool showingUsage = usageShown(state);
+      if (!showingUsage && (state != focusDrawn.state || primaryCount(counts, state) != focusDrawn.count)) {
         drawStatus();
         return;
       }
-      if (state && (card.badge != focusDrawn.badge || focusDrawn.titleChanged)) {
+      if (!showingUsage && state && (card.badge != focusDrawn.badge || focusDrawn.titleChanged)) {
         // The title box has a fixed size and an opaque background, so it needs no clearing.
         const uint8_t *title = titlePixels(card.badge);
         if (!title) {
@@ -871,7 +874,7 @@ void redrawContent(uint32_t now) {
         focusDrawn.badge = card.badge;
         focusDrawn.titleChanged = false;
       }
-      if (usageShown(state)) {
+      if (showingUsage) {
         static uint32_t checkedAt = 0;
         if (now - checkedAt >= 1000) {
           checkedAt = now;
@@ -896,8 +899,9 @@ void selectStatus(uint8_t status) {
 uint32_t pageShownAt = 0;
 
 void showPage(BoardView next) {
-  if (page == next) return;
+  if (page == next && !usageAsked) return;
   page = next;
+  usageAsked = false;
   pageShownAt = millis();
   drawStatus();
 }
@@ -926,6 +930,7 @@ void lightForAttention() {
 
 void wakeForAttention() {
   reminder.start(millis());
+  if (usageAsked) showPage(BoardView::Focus);
   if (!screenLit && displayPower.lit(time(nullptr))) lightForAttention();
 }
 
@@ -1082,7 +1087,7 @@ bool applyUsage(const char *frame) {
   UsageReport next;
   if (!next.read(frame)) return false;
   if (next == usage) return true;
-  const bool shown = focusDrawn.valid && !focusDrawn.state;
+  const bool shown = focusDrawn.valid && (!focusDrawn.state || usageAsked);
   usage = next;
   if (page == BoardView::Focus && shown) drawStatus();
   return true;
@@ -1490,6 +1495,15 @@ void runAction(Action action, uint32_t now) {
     if (wifiPanel || wifiHelp || connectionPanel) closePanel();
     if (action == Action::Alerts) showPage(BoardView::Alerts);
     else showPage(page == BoardView::Home ? BoardView::Focus : BoardView::Home);
+  } else if (action == Action::Usage) {
+    if (wifiPanel || wifiHelp || connectionPanel) closePanel();
+    const bool show = !usageAsked && usage.count && liveMode;
+    showPage(BoardView::Focus);
+    if (show) {
+      usageAsked = true;
+      pageShownAt = now;
+      drawStatus();
+    }
   } else if (!wifiPanel && !wifiHelp && !connectionPanel) {
     switchCard(action);
   }
@@ -1738,11 +1752,11 @@ void loop() {
     } else if (input == '?') {
       reportStatus();
     } else if (input == '|') {
+      Serial.println("BUTTONS V4");
       Serial.println("BUTTONS V3");
-      Serial.println("BUTTONS V1");
     } else if (input == ';') {
+      Serial.println("TOUCH V5");
       Serial.println("TOUCH V4");
-      Serial.println("TOUCH V3");
     } else if (input == '+') {
       Serial.println(kRound ? "BOARD ROUND" : "BOARD SQUARE");
     } else if (input == '(') {
@@ -1822,8 +1836,8 @@ void loop() {
     celebrating = false;
     if (onHomeScreen()) drawStatus();
   }
-  // A chat or alert left open would hide what the other agents are doing.
-  if (liveMode && (page == BoardView::Agent || page == BoardView::Alerts) &&
+  // A chat, alert or requested quota left open would hide what the other agents are doing.
+  if (liveMode && (page == BoardView::Agent || page == BoardView::Alerts || usageAsked) &&
       now - lastActivity >= kReturnMs && now - pageShownAt >= kReturnMs)
     showPage(BoardView::Focus);
   if (!kRound) userKey.update(kUserButton, buttons.userShort, buttons.userLong, now);

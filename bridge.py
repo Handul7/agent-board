@@ -473,7 +473,7 @@ def read_version(connection, command, feature):
     deadline = time.monotonic() + 0.65
     while time.monotonic() < deadline:
         line = connection.readline().strip()
-        if line in tuple(feature + f" V{version}".encode("ascii") for version in range(1, 5)):
+        if line in tuple(feature + f" V{version}".encode("ascii") for version in range(1, 10)):
             return int(line[-1:])
     return 0
 

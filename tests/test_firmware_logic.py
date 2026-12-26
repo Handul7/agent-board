@@ -11,6 +11,7 @@ SOURCE = r"""
 #include <cstdio>
 #include "Roster.h"
 #include "ScreenLayout.h"
+#include "TouchMapping.h"
 #include "UsageView.h"
 
 #define CHECK(value) do { if (!(value)) { printf("line %d: %s\n", __LINE__, #value); return 1; } } while (0)
@@ -50,6 +51,14 @@ int main() {
     }
   }
   CHECK(sent * 8 < side * side);
+
+  TouchMapping touch;
+  CHECK(touch.action(Gesture::DoubleTap) == Action::Usage);
+  CHECK(touch.read("$045871221,4" + 1) && touch.action(Gesture::DoubleTap) == Action::First);
+  CHECK(touch.read("0:5871221,4") && touch.action(Gesture::DoubleTap) == Action::Usage);
+  CHECK(!touch.read("095871221,4") && !touch.read("0;5871221,4") && !touch.read("0/5871221,4"));
+  ButtonMapping buttons;
+  CHECK(buttons.read("132:9") && buttons.bootLong == Action::Usage && !buttons.read("132;9"));
 
   UsageReport report;
   CHECK(report.read("Codex,85,1798370800,Week;Antigravity,100,0,Week") && report.count == 2);
