@@ -10,7 +10,7 @@
   <img alt="Python 3.9+" src="https://img.shields.io/badge/python-3.9+-31405f?style=flat-square">
 </p>
 
-# Agent Board
+# <img src="docs/images/icon.webp" width="40" align="top" alt=""> Agent Board
 
 A small desk display for your AI agents. It shows which agent is working, which one needs your approval and what is done, and how much quota is left while nothing runs.
 

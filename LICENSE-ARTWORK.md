@@ -1,6 +1,6 @@
 # Character artwork
 
-The agent characters RODI, JARVIS, YUL, LUDWIG, ANNE, ARGOS and DOTS are designed by [Handul7](https://github.com/Handul7) and licensed under [Creative Commons Attribution 4.0 International (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/). This covers their pictures and animations in `dashboard/*.png`, `dashboard/motion.js` and `firmware/AgentScreen/MotionFrames.h`, and in the firmware built from them.
+The agent characters RODI, JARVIS, YUL, LUDWIG, ANNE, ARGOS and DOTS are designed by [Handul7](https://github.com/Handul7) and licensed under [Creative Commons Attribution 4.0 International (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/). This covers their pictures and animations in `dashboard/*.png`, `docs/images/`, `dashboard/motion.js` and `firmware/AgentScreen/MotionFrames.h`, and in the firmware built from them.
 
 You may use and change them, also commercially, if you credit the design, for example:
 

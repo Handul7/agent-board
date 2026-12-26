@@ -10,7 +10,7 @@
   <img alt="Python 3.9+" src="https://img.shields.io/badge/python-3.9+-31405f?style=flat-square">
 </p>
 
-# 에이전트 보드
+# <img src="docs/images/icon.webp" width="40" align="top" alt=""> 에이전트 보드
 
 AI 에이전트의 상태를 보여주는 작은 책상용 화면입니다. 어떤 에이전트가 일하는 중인지, 승인을 기다리는지, 끝났는지 알려주고 쉬는 동안에는 남은 사용량을 보여줍니다.
 
