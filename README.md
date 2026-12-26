@@ -5,7 +5,7 @@ Agent Board shows live task states on Waveshare ESP32-S3 AMOLED displays and pro
 - **Square** · ESP32-S3-Touch-AMOLED-2.16, 480 × 480
 - **Round** · ESP32-S3-Touch-AMOLED-1.75C, 466 × 466
 
-The dashboard follows the browser's preferred language. It supports Korean and English, with English as the fallback. Use the language menu to override the device preference. Actual chat titles stay in their original language. The firmware uses short English status labels.
+The dashboard follows the browser's preferred language. It supports Korean and English, with English as the fallback. Use the language menu at the bottom of a page to override the device preference. Actual chat titles stay in their original language. The firmware uses short English status labels.
 
 ## Try the dashboard
 
@@ -15,9 +15,9 @@ Run this from the repository root with Python 3.10 or newer.
 python3 remote.py --demo --state-dir ./state/demo --admin-port 8787
 ```
 
-Open [Desk](http://127.0.0.1:8787/#desk) to watch the two characters or switch to Overview for team counts. On a phone, choose a board below the preview. Edit view saves the portrait, task and size for each board in this browser. If a pinned task or the phone layout hides an approval, Desk shows how many more need you. Full screen keeps the display awake where the browser allows it. Use [Board settings](http://127.0.0.1:8787/#boards) to change a physical display.
+Open [Desk](http://127.0.0.1:8787/#desk) to watch your boards or switch to Overview for team counts. Desk shows only the shapes you have connected, and both before the first connection. On a phone, choose a board below the preview. Edit view saves the portrait, task and size for each board in this browser. If a pinned task or the phone layout hides an approval, Desk shows how many more need you. Full screen keeps the display awake where the browser allows it. Use [Board settings](http://127.0.0.1:8787/#boards) to change a physical display.
 
-The demo includes sample statuses, layout controls, and portrait previews without a physical board. If the live console already occupies ports 8787–8789, add `--admin-port 8887 --device-port 8888 --serve-port 8889` and open port 8887 instead.
+The demo includes sample tasks, statuses, quota, layout controls, and portrait previews without a physical board. If the live console already occupies ports 8787–8789, add `--admin-port 8887 --device-port 8888 --serve-port 8889` and open port 8887 instead.
 
 ## Connect a board
 
@@ -38,11 +38,11 @@ For local operation without Wi-Fi, open the dashboard in Chrome on the Mac runni
 
 The board shows **Ready**, **Working**, **Check**, and **Done**. A short press of **PWR** rotates the display 90° clockwise by default. The first press wakes a sleeping board. Board settings also expose a rotation preview and a physical-button mapping menu. Touch directions follow the display.
 
-The display wakes in character view. While nothing is running, that view shows how much Claude, Gemini and GPT quota is left, or the character if no numbers are known. Tap its right half to open a chat. Tap right or left to browse chats. Swipe up for recent alerts, swipe down for the overview and down again for character view, or hold for about 0.8 seconds to see the connection. A single tap closes the connection or setup screen. When several tasks are working or waiting for approval, character view shows each in turn. A chat or the alerts page returns to character view after a minute without a touch. A new approval request wakes a sleeping display for a minute, and once more after five minutes if it is still waiting and nobody touched the board. These are the defaults. Open **Board controls** below the dashboard preview to see your saved assignments. Under **Touch gestures → Test gestures**, you can try a change before sending it.
+The display wakes in the main view. While nothing is running, that view shows how much Claude, Gemini and GPT quota is left, or the character if no numbers are known. Tap its right half to open a chat. Tap right or left to browse chats. Swipe up for recent alerts, swipe down for the overview and down again for the main view, or hold for about 0.8 seconds to see the connection. A single tap closes the connection or setup screen. When several tasks are working or waiting for approval, the main view shows each in turn. A chat or the alerts page returns to the main view after a minute without a touch. A new approval request wakes a sleeping display for a minute, and once more after five minutes if it is still waiting and nobody touched the board. These are the defaults. Open **Board controls** below the dashboard preview to see your saved assignments. Under **Touch gestures → Test gestures**, you can try a change before sending it.
 
 If the board stops updating, check **Connection details** for the time and transport of its last response. The board’s **CONNECTION** screen shows whether it is joining Wi-Fi, waiting for an IP address, syncing its clock, or waiting for the host. A six-digit code on the board is for Bluetooth pairing. Enter it in the pairing prompt on your computer.
 
-**한국어 빠른 조작** · 잠든 화면을 한 번 눌러 깨우면 캐릭터가 크게 나타납니다. 기본 설정에서 좌우를 탭하면 채팅을 넘기고, 위로 밀면 최근 알림이 열립니다. 아래로 한 번 밀면 전체 현황이 열리고 한 번 더 밀면 캐릭터 보기로 돌아옵니다. 약 0.8초 길게 눌러 연결 상태를 확인하고 한 번 탭해 닫으세요. 저장한 배정은 대시보드의 **보드 조작 안내**에서 확인할 수 있습니다.
+**한국어 빠른 조작** · 잠든 화면을 한 번 눌러 깨우면 기본 화면이 나타납니다. 쉬는 중에는 남은 사용량, 작업 중에는 캐릭터가 보입니다. 기본 설정에서 좌우를 탭하면 채팅을 넘기고, 위로 밀면 최근 알림이 열립니다. 아래로 한 번 밀면 전체 현황이 열리고 한 번 더 밀면 기본 화면으로 돌아옵니다. 약 0.8초 길게 눌러 연결 상태를 확인하고 한 번 탭해 닫으세요. 저장한 배정은 대시보드의 **보드 조작 안내**에서 확인할 수 있습니다.
 
 Use [the custom portrait guide](docs/portraits.md) to browse the built-in images or replace an image from the dashboard.
 
@@ -51,7 +51,7 @@ Use [the custom portrait guide](docs/portraits.md) to browse the built-in images
 - Remote dashboard through Cloudflare Access: run `python3 remote_setup.py cloudflare --team … --aud … --origin … --user …` so the dashboard verifies the Access JWT signature itself instead of relying on headers. Details are in the [Mac mini guide](Mac-mini-setup.md#cloudflare에서-개인-대시보드-열기).
 - Lost or shared a board: `python3 remote_setup.py rotate-token square` (or `round`) issues a new board token over USB. Add `--revoke` to disable the old token without the board.
 - After one USB upload of current firmware, later builds install over Wi-Fi: `python3 remote_setup.py ota square path/to/AgentScreen.ino.bin`. See the [firmware guide](docs/firmware.md#update-over-wi-fi).
-- Other agent tools connect through adapters in `agent_sources.py`. See the [integration guide](docs/integrations.md).
+- Connect Claude Code, Muse or Antigravity with the command shown under **Agent activity → Connect more agents**. Other tools connect through adapters in `agent_sources.py`. See the [integration guide](docs/integrations.md).
 
 ## Development
 

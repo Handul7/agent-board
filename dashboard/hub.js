@@ -2,7 +2,7 @@
   const get = id => document.getElementById(id);
   const states = {attention:boardText("승인 대기"), working:boardText("작업 중"), complete:boardText("완료"), failed:boardText("실패"), ready:boardText("대기")};
   const alertNames = {attention:boardText("승인 요청"), complete:boardText("작업 완료"), failed:boardText("작업 실패")};
-  const sourceStates = {connected:boardText("연결 확인"), partial:boardText("일부 연결"), offline:boardText("응답 없음"), setup:boardText("설정 대기"), waiting:boardText("신호 대기")};
+  const sourceStates = {connected:boardText("연결됨"), partial:boardText("일부 연결"), offline:boardText("응답 없음"), setup:boardText("설정 대기"), waiting:boardText("신호 대기")};
   const hookSignals = {UserPromptSubmit:boardText("작업 시작"), PreToolUse:boardText("도구 실행"), PermissionRequest:boardText("승인 요청"),
     PostToolUse:boardText("도구 실행 완료"), Stop:boardText("작업 종료"), Interrupt:boardText("작업 중단"), SessionEnd:boardText("세션 종료"),
     PostToolBatch:boardText("도구 실행 완료"), StopFailure:boardText("작업 실패"), PreInvocation:boardText("작업 중"), Elicitation:boardText("입력 요청"), ElicitationResult:boardText("입력 완료")};
@@ -38,17 +38,6 @@
       if (name === shown) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");
     }
-  }
-
-  function summaryCard(kind, label, value) {
-    const card = element("div", "agent-stat " + kind);
-    const caption = element("span", "stat-caption");
-    const iconName = {attention:"attention", working:"activity", complete:"check"}[kind];
-    const icon = element("span", "ui-icon icon-" + iconName);
-    icon.setAttribute("aria-hidden","true");
-    caption.append(icon, element("span", "", label));
-    card.append(caption, element("strong", "", String(value || 0)));
-    return card;
   }
 
   function formatTime(at) {
@@ -113,19 +102,23 @@
       else origin.append(" · ", occurred);
     }
     if (!inGroup) {
-      details.append(origin, element("strong", "agent-title", entry.title));
+      // Sample titles have a translation. Real chat titles stay as they are.
+      details.append(origin, element("strong", "agent-title", latest?.demo ? boardText(entry.title) : entry.title));
       const link = chatLink(entry);
       if (link) details.append(link);
     }
     const status = element("span", "task-state " + state,
-      alert ? (state === "attention" ? boardText("이전 승인 요청") : alertNames[state]) : states[state]);
+      alert ? alertNames[state] : states[state]);
     if (!inGroup) item.append(icon);
-    item.append(details, status);
+    item.append(details);
+    // The task lists already name these two states in their headings.
+    if (alert || !["attention", "working"].includes(state)) item.append(status);
     if (alert && !entry.seen) item.append(readButton([entry.id], entry.title));
     return item;
   }
 
   function renderTasks(id, items, empty) {
+    get(id + "-count").textContent = items.length || "";
     get(id).replaceChildren(...(items.length ? items.map(task => row(task)) : [element("li", "agent-empty", empty)]));
   }
 
@@ -166,49 +159,46 @@
   function renderSources(sources) {
     // Codex first, then every connected adapter in the order the host reports them.
     const names = ["Codex", ...Object.keys(sources).filter(name => name !== "Codex")];
-    get("agent-sources").replaceChildren(...names.filter(name => typeof sources[name] === "object")
+    const known = names.filter(name => typeof sources[name] === "object");
+    const connected = known.filter(name => sources[name].state !== "setup");
+    const others = known.filter(name => sources[name].state === "setup");
+    get("agent-sources").replaceChildren(...connected
       .map(name => sourceCard(name, sources[name].state, sourceDetails(name, sources[name]))));
+    const more = get("agent-connect");
+    more.hidden = !others.length;
+    if (!connected.length && !sourceSnapshot) more.open = true;
+    get("agent-commands").replaceChildren(...others.map(name => {
+      const field = element("div");
+      const command = element("dd");
+      // The installer connects Codex and finds OpenClaw. Every other agent has its own command.
+      const step = ["Codex", "OpenClaw"].includes(name) ? "install" : name.toLowerCase();
+      command.append(element("code", "", "python3 remote_setup.py " + step));
+      field.append(element("dt", "", name), command);
+      return field;
+    }));
   }
 
   function renderContent() {
     const pending = hub.tasks.filter(task => task.state === "attention");
     const working = hub.tasks.filter(task => task.state === "working");
     const history = hub.tasks.filter(task => task.state !== "attention" && task.state !== "working");
-    get("agent-counts").replaceChildren(
-      summaryCard("attention", boardText("승인 대기"), hub.counts.attention),
-      summaryCard("working", boardText("작업 중"), hub.counts.working),
-      summaryCard("complete", boardText("오늘 완료"), hub.counts.complete)
-    );
     renderTasks("agent-pending", pending, boardText("승인 대기 중인 작업이 없어요."));
     renderTasks("agent-working", working, boardText("진행 중인 작업이 없어요."));
-    renderTasks("agent-history", history, boardText("완료하거나 대기 중인 작업이 없어요."));
-    get("agent-history-count").textContent = history.length ? String(history.length) : "";
+    get("agent-past").hidden = !history.length;
+    renderTasks("agent-history", history);
 
     get("alert-summary").textContent = hub.unread ? boardText("읽지 않은 알림 ") + hub.unread + boardText("개") : boardText("읽지 않은 알림이 없어요.");
     get("unread-count").textContent = hub.unread;
     get("unread-count").hidden = !hub.unread;
-    get("read-alerts").disabled = !hub.unread;
-    renderAlerts(pending);
+    get("read-alerts").hidden = !hub.unread;
+    renderAlerts();
   }
 
-  function renderAlerts(pending) {
-    const activeEvents = new Set();
-    const current = pending.map(task => {
-      const events = hub.alerts.filter(alert => alert.kind === "attention" && alert.source === task.source &&
-        alert.session === task.id && task.time > 0 && alert.time >= task.time);
-      events.forEach(alert => activeEvents.add(alert.id));
-      const unread = events.filter(alert => !alert.seen);
-      const item = row(task);
-      if (unread.length) item.append(readButton(unread.map(alert => alert.id), task.title));
-      return item;
-    });
-    get("alert-pending").replaceChildren(...(current.length ? current :
-      [element("li", "agent-empty", boardText("지금 승인할 요청이 없어요."))]));
+  function renderAlerts() {
     const list = get("hub-alerts");
     const opened = new Set([...list.querySelectorAll("details[open]")].map(group => group.dataset.key));
     const groups = new Map();
     for (const alert of hub.alerts) {
-      if (activeEvents.has(alert.id)) continue;
       const key = alert.session ? JSON.stringify([alert.source, alert.session]) : alert.id;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(alert);
@@ -275,11 +265,10 @@
     }
   }
 
-  document.addEventListener("agent-board-status", event => {
-    hub = event.detail;
+  function update(next) {
+    hub = next;
     const toggle = get("hub-mode");
-    toggle.hidden = !hub;
-    toggle.textContent = hub?.enabled ? boardText("기존 보드 화면으로 전환") : boardText("에이전트 현황 켜기");
+    toggle.hidden = !hub || hub.enabled;
     if (hub?.enabled) {
       const {sources, ...content} = hub;
       const sourceSignature = JSON.stringify(sources);
@@ -300,14 +289,15 @@
       sourceSnapshot = null;
     }
     showPage();
-  });
+  }
+  document.addEventListener("agent-board-status", event => update(event.detail));
 
   get("read-alerts").addEventListener("click", () => readAlerts(hub.alerts.filter(alert => !alert.seen).map(alert => alert.id)));
   get("hub-mode").addEventListener("click", async event => {
     const button = event.currentTarget;
     button.disabled = true;
     try {
-      await save("/api/hub-mode", {enabled:!hub.enabled});
+      await save("/api/hub-mode", {enabled:true});
       history.replaceState(null, "", "#boards");
       await refresh();
     } catch (error) { notice(boardText(error.message)); }
@@ -329,5 +319,7 @@
     });
   }
   window.addEventListener("hashchange", showPage);
-  showPage();
+  // The first answer can arrive before this script runs.
+  if (latest) update(latest.hub);
+  else showPage();
 })();

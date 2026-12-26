@@ -137,6 +137,8 @@
     setText($("b", caption), focused && data ? actor.toUpperCase() : VARIANTS[id].name);
     setText($(".desk-source", caption), focused ? task.source || "" : "");
     setText($(".desk-connection", caption), connection);
+    const quota = paintUsage($(".screen-home", screen), id, focused && data && state === "ready" && !prefs.actor && !prefs.badge);
+    if (quota) setText($("b", caption), VARIANTS[id].name);
     const canvas = $("canvas", screen);
     if (data) BoardPortraits.attach(canvas, actor, state, board.art?.[actor]);
     else canvas.motion = null;
@@ -185,8 +187,12 @@
   }
 
   function render() {
+    const owned = ownedBoards(data);
+    if (!owned.includes(active)) active = owned[0];
+    for (const id of Object.keys(units)) units[id].hidden = !owned.includes(id);
+    $(".desk-switch", root).hidden = owned.length < 2;
     shown.square = paint("square");
-    shown.round = paint("round", shown.square);
+    shown.round = paint("round", owned.includes("square") ? shown.square : undefined);
     root.classList.toggle("customizing", !editor.hidden);
     for (const button of root.querySelectorAll("[data-mode]"))
       button.setAttribute("aria-pressed", String(button.dataset.mode === mode));

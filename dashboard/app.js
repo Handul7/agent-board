@@ -29,7 +29,6 @@ const STATES = {"READY":"ready","WORKING":"working","NEEDS YOU":"attention","COM
 const STATE_LABELS = {"READY":"Ready","WORKING":"Working","NEEDS YOU":"Check","COMPLETE":"Done","OFFLINE":"Offline"};
 const DESIGN_OVERVIEWS = {
   "READY": {attention:0,working:0,ready:4,complete:0},
-  "": {attention:1,working:2,ready:1,complete:0},
   "WORKING": {attention:0,working:2,ready:1,complete:0},
   "NEEDS YOU": {attention:1,working:2,ready:1,complete:0},
   "COMPLETE": {attention:0,working:0,ready:3,complete:1}
@@ -40,6 +39,14 @@ const DESIGN_TASKS = {
   complete:{name:"JARVIS", source:"Codex", title:boardText("문서 정리"), state:"COMPLETE"},
   ready:{name:"DOTS", source:"Codex", title:"", state:"READY"}
 };
+function paintUsage(home, id, idle) {
+  const tools = idle && latest?.usage || [];
+  const usage = $(".summary-usage", home);
+  usage.hidden = !tools.length;
+  home.classList.toggle("shows-usage", !usage.hidden);
+  if (!usage.hidden) usage.replaceChildren(boardUsage(tools, id === "round"));
+  return !usage.hidden;
+}
 function summaryLabel(state, count, focused) {
   if (state === "ready") return focused ? "Ready" : "All ready";
   if (state === "complete") return "Done";
@@ -120,7 +127,7 @@ class BoardView {
     this.previewBadge = null;
     this.previewMode = "live";
     this.previewPage = "focus";
-    this.previewState = "";
+    this.previewState = "READY";
     this.activeEditor = null;
     this.saved = clone(config.defaults);
     this.draft = clone(this.saved);
@@ -588,7 +595,7 @@ class BoardView {
     const returning = Boolean(this.data.lastMethod);
     $(".setup-title", setup).textContent = boardText(demo ? "기기 없이 둘러보기" : returning ? "보드 연결 확인" : "보드 연결하기");
     $(".setup-description", setup).textContent = boardText(demo ? "예시 화면에서 배치와 조작을 시험할 수 있어요."
-      : returning ? this.data.lastMethod === "ble" ? "BLE 작업 연결을 열고 전송 시작을 눌러 보드를 다시 선택하세요."
+      : returning ? this.data.lastMethod === "ble" ? "Bluetooth 설정을 열고 전송 시작을 눌러 보드를 다시 선택하세요."
         : this.data.lastMethod === "usb" ? "마지막 연결은 USB예요. 데이터 케이블로 이 Mac에 다시 연결하세요."
         : "마지막 연결은 Wi-Fi예요. 보드 전원과 2.4GHz 공유기 또는 핫스팟을 확인하세요."
       : "펌웨어를 올린 보드를 Mac에 USB로 연결하거나, Wi-Fi로 등록하세요.");
@@ -1054,7 +1061,7 @@ class BoardView {
     const title = $(".screen-title", this.root);
     const face = $(".screen-part.screen-face", this.root);
     const status = $(".screen-state", this.root);
-    const state = design && this.previewState ? this.previewState : card.state;
+    const state = design ? this.previewState : card.state;
     name.textContent = (design || modern) && card.source ? `${card.name} / ${card.source}` : card.name;
     title.textContent = this.data.example || card.badge === 0 ? boardText(card.title) : card.title;
     const actor = card.name.toLowerCase();
@@ -1103,11 +1110,7 @@ class BoardView {
     $(".summary-working", home).textContent = `${STATE_LABELS.WORKING} ${working}`;
     $(".summary-ready", home).textContent = `${STATE_LABELS.READY} ${ready}`;
     // An idle board shows the remaining quota instead of a character.
-    const tools = (design || this.data.usageVersion) && latest?.usage || [];
-    const usage = $(".summary-usage", home);
-    usage.hidden = !(focused && highlight === "ready" && tools.length);
-    home.classList.toggle("shows-usage", !usage.hidden);
-    if (!usage.hidden) usage.replaceChildren(boardUsage(tools, this.id === "round"));
+    paintUsage(home, this.id, focused && highlight === "ready" && (design || this.data.usageVersion));
   }
   paintBoardAlerts(events, hasAttention) {
     this.screen.dataset.state = hasAttention ? "attention" : "offline";
@@ -1376,6 +1379,13 @@ function showSelectedBoard() {
   }
 }
 
+// Someone with one board should not see the other shape. Before the first connection both are shown.
+function ownedBoards(data) {
+  const ids = Object.keys(VARIANTS);
+  const owned = ids.filter(id => data?.boards[id].method || data?.boards[id].lastMethod);
+  return data?.demo || !owned.length ? ids : owned;
+}
+
 function selectBoard(id) {
   selectedBoard = id;
   chooseBoard = false;
@@ -1421,7 +1431,7 @@ async function refresh() {
     sessionExpired = false;
     $("#board-error").hidden = true;
     if (chooseBoard) {
-      if (!latest.boards.square.method && latest.boards.round.method) selectedBoard = "round";
+      if (!latest.boards.square.method && latest.boards.round.method || !ownedBoards(latest).includes("square")) selectedBoard = "round";
       chooseBoard = false;
     }
     document.dispatchEvent(new CustomEvent("agent-board-status", {detail:latest.hub}));
@@ -1443,7 +1453,6 @@ async function refresh() {
     if (latest.adminOrigin) access.textContent = boardPhrase`외부 콘솔 · ${latest.adminOrigin}` +
       (latest.adminAuth === "legacy" ? " · " + boardText("Access JWT 직접 검증 꺼짐") : "");
     access.title = latest.adminAuth === "legacy" ? boardText("remote_setup.py cloudflare로 팀 이름과 AUD를 등록하세요.") : "";
-    $("#checked").textContent = boardPhrase`갱신 ${seenAt(latest.now)}`;
   } catch (error) {
     hostUnavailable = true;
     latest = null;
@@ -1477,10 +1486,6 @@ async function refresh() {
     scheduleRefresh();
   }
 }
-$("#refresh").addEventListener("click", () => {
-  if (sessionExpired) location.reload();
-  else refresh();
-});
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && !sessionExpired) refresh();
   else scheduleRefresh();

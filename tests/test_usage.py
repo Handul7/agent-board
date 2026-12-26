@@ -93,6 +93,12 @@ class UsageTests(unittest.TestCase):
         source.configure(own, None)
         self.assertEqual(own, {"statusLine": {"type": "command", "command": "~/mine.sh"}})
 
+    def test_demo_shows_sample_tasks_and_only_two_connections(self):
+        hub = remote.State(self.root, self.root / "codex", True).status()["hub"]
+        self.assertEqual({task["state"] for task in hub["tasks"]}, {"attention", "working", "complete"})
+        self.assertEqual({name for name, source in hub["sources"].items() if source["state"] == "connected"},
+                         {"Codex", "OpenClaw"})
+
     def test_only_boards_that_know_the_frame_receive_it(self):
         state = remote.State(self.root, self.root / "codex", False)
         state.cards = mock.Mock(return_value=([], {}, [], 0, {"working": 0, "ready": 0, "attention": 0,

@@ -58,11 +58,29 @@ PREVIEW_CARDS = [
 ]
 
 
+def demo_hub(now):
+    """Sample tasks and connections. The dashboard translates the titles."""
+    samples = (("OpenClaw", "ANNE", "보고서 발송", "attention", 240), ("Codex", "RODI", "영상 이미지 정리", "working", 60),
+               ("Codex", "JARVIS", "문서 정리", "complete", 1500))
+    tasks = [{"id": title, "source": source, "agent": agent, "title": title, "state": state, "time": now - age, "url": None}
+             for source, agent, title, state, age in samples]
+    alerts = [{"id": f"demo-{index}", "kind": task["state"], "source": task["source"], "session": task["id"],
+               "title": task["title"], "time": task["time"], "seen": True}
+              for index, task in enumerate(tasks) if task["state"] != "working"]
+    hook = {"registered": 0, "total": 1, "lastSignal": None, "event": ""}
+    sources = {name: dict(hook, state="setup") for name in ("Codex", *(source.name for source in agent_sources.SOURCES))}
+    for task in tasks:
+        sources[task["source"]].update(state="connected", registered=1, lastSignal=int(task["time"]), chatsAvailable=True)
+    return {"enabled": True, "tasks": tasks, "counts": {"attention": 1, "working": 1, "complete": 1},
+            "alerts": alerts, "unread": 0, "sources": sources}
+
+
 class State:
     def __init__(self, state_dir, codex_root, demo):
         self.state_dir = state_dir
         self.codex_root = state_dir / "demo-codex" if demo else codex_root
         self.demo = demo
+        self.started = time.time()
         state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.lock = threading.RLock()
         self.heartbeats = {}
@@ -265,6 +283,8 @@ class State:
             }
 
     def hub(self, board_cards):
+        if self.demo:
+            return demo_hub(self.started)
         if not agent_hub.enabled(self.state_dir):
             return {"enabled": False}
         links = {}
@@ -280,7 +300,7 @@ class State:
         for alert in alerts:
             if alert["source"] == "Codex" and alert["session"] in links:
                 alert["url"] = links[alert["session"]]
-        portraits = {card["badge"]: card["name"] for card in board_cards} if not self.demo else {}
+        portraits = {card["badge"]: card["name"] for card in board_cards}
         states = {bridge.WORKING: "working", bridge.ATTENTION: "attention", bridge.COMPLETE: "complete"}
         sessions = dict.fromkeys([*active, *(titles.keys())])
         codex = [{"id": session, "source": "Codex", "agent": portraits.get(badges.get(session), "Codex"),
