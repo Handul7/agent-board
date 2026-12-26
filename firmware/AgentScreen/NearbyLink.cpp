@@ -81,7 +81,7 @@ void writeReport(char (&report)[288]) {
   const bool focus = live.view == uint8_t(BoardView::Focus);
   snprintf(report, sizeof(report),
     "{\"version\":1,\"model\":\"%s\",\"revision\":\"%s\",\"selected\":%lu,\"view\":%u,\"focus\":%s,"
-    "\"screen\":\"%u,%u,%u,%u,%u,%llu\",\"result\":%u,\"received\":%lu,\"usb\":%s,\"usage\":true}",
+    "\"screen\":\"%u,%u,%u,%u,%u,%llu\",\"result\":%u,\"received\":%lu,\"usb\":%s,\"usage\":true,\"idle\":true}",
 #if defined(AGENT_BOARD_ROUND_175) || defined(AGENT_BOARD_ROUND_175C)
     "round",
 #else

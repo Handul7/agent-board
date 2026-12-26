@@ -9,7 +9,7 @@ struct TouchMapping {
   static constexpr uint8_t kLegacySize = static_cast<uint8_t>(Gesture::TapLeft);
   static constexpr uint8_t kMaxFrameSize = kSize + 3;
   static constexpr uint8_t kDefaultDeadZone = 4;
-  Action actions[kSize] = {Action::None, Action::Usage, Action::Connection, Action::Alerts,
+  Action actions[kSize] = {Action::None, Action::Connection, Action::Usage, Action::Alerts,
                           Action::Home, Action::Next, Action::Previous, Action::Previous, Action::Next};
   uint8_t deadZone = kDefaultDeadZone;
 

@@ -135,6 +135,134 @@ inline UsageRing usageRing(const UsageReport &report, uint8_t index) {
           usageColor(report, index)};
 }
 
+// The idle screen joins the tools into one ring. Each has a third, filled clockwise: left, top, right.
+struct IdleRing {
+  static constexpr int kStroke = 14;
+  int radius = 0, inner = 0;
+  uint8_t count = 0;
+  float starts[UsageReport::kCapacity]{}, ends[UsageReport::kCapacity]{}, fills[UsageReport::kCapacity]{};
+  uint16_t colors[UsageReport::kCapacity]{};
+  static constexpr float kTurn = 2 * float(M_PI);
+
+  IdleRing() = default;
+  IdleRing(const UsageReport &report, int outer) : radius(outer), inner(outer - kStroke), count(report.count) {
+    const float part = kTurn / count, gap = 0.13f;  // Room for two round ends and some space.
+    for (uint8_t i = 0; i < count; ++i) {
+      starts[i] = float(M_PI) + i * part + gap / 2;  // From the bottom, clockwise from the top.
+      ends[i] = starts[i] + part - gap;
+      const uint8_t left = report.tools[i].known() ? report.tools[i].left : 0;
+      fills[i] = left ? starts[i] + (part - gap) * left / 100 : -1;
+      colors[i] = usageColor(report, i);
+    }
+  }
+
+  bool paint(float dx, float dy, uint16_t &out) const {
+    const float distance = dx * dx + dy * dy;
+    if (distance > radius * radius || distance < inner * inner) return false;
+    const float middle = (radius + inner) / 2.0f, cap = kStroke / 2.0f;
+    float angle = std::atan2(dx, -dy);
+    if (angle < 0) angle += kTurn;
+    const auto reaches = [&](float from, float to) {
+      const float at = angle < from ? angle + kTurn : angle;
+      if (at >= from && at <= to) return true;
+      for (const float end : {from, to}) {
+        const float x = dx - middle * std::sin(end), y = dy + middle * std::cos(end);
+        if (x * x + y * y <= cap * cap) return true;
+      }
+      return false;
+    };
+    for (uint8_t i = 0; i < count; ++i) {
+      // Allow the caps on both sides of the part before looking closer.
+      if (!reaches(starts[i], ends[i])) continue;
+      out = fills[i] >= 0 && reaches(starts[i], fills[i]) ? colors[i] : kUsageTrack;
+      return true;
+    }
+    return false;
+  }
+};
+
+struct IdleTexts {
+  char clock[6] = "--:--";
+  char date[12] = "";
+  char weather[6] = "";
+
+  // offset: minutes ahead of UTC. temperature: a number and its unit, or empty.
+  IdleTexts(uint32_t now, int offset, const char *temperature) {
+    snprintf(weather, sizeof(weather), "%s", temperature);
+    if (now < 1700000000) return;
+    const uint32_t local = now + offset * 60, day = local / 86400;
+    snprintf(clock, sizeof(clock), "%02u:%02u", unsigned(local / 3600 % 24), unsigned(local / 60 % 60));
+    // Civil date from a day count, with years that start in March.
+    const uint32_t doe = (day + 719468) % 146097;
+    const uint32_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    const uint32_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100), month = (5 * doy + 2) / 153;
+    constexpr const char *kDays[] = {"Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"};
+    constexpr const char *kMonths[] = {"Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec", "Jan", "Feb"};
+    snprintf(date, sizeof(date), "%s %u %s", kDays[day % 7], unsigned(doy - (153 * month + 2) / 5 + 1), kMonths[month]);
+  }
+};
+
+inline bool readWeather(const char *frame, char (&out)[6]) {
+  const size_t length = strlen(frame);
+  if (length) {
+    const char *digit = *frame == '-' ? frame + 1 : frame;
+    const char unit = frame[length - 1];
+    if (length >= sizeof(out) || digit >= frame + length - 1 || (unit != 'C' && unit != 'F')) return false;
+    for (; digit < frame + length - 1; ++digit)
+      if (*digit < '0' || *digit > '9') return false;
+  }
+  strcpy(out, frame);
+  return true;
+}
+
+// Both boards share this picture. side is the panel's width.
+template <typename Canvas>
+void drawIdleClock(Canvas &canvas, const IdleTexts &texts, int side, uint8_t step) {
+  constexpr int8_t kShiftX[] = {0, 4, 4, 0}, kShiftY[] = {0, 0, 4, 4};
+  canvas.text(texts.clock, ((side / 2 - 140) & ~1) + kShiftX[step], side / 2 - 116 + kShiftY[step], 10, 0xFFFF);
+}
+
+template <typename Canvas>
+void drawIdle(Canvas &canvas, const UsageReport &report, const IdleTexts &texts, int side, uint8_t step) {
+  constexpr int8_t kShiftX[] = {0, 4, 4, 0}, kShiftY[] = {0, 0, 4, 4};
+  const int dx = kShiftX[step], dy = kShiftY[step], middle = side / 2;
+  const auto width = [](const char *text, int size) { return int(strlen(text)) * 6 * size - size; };
+  if (report.count) {
+    const IdleRing ring(report, 214);
+    canvas.rings(&ring, 1, dx, dy);
+  }
+  drawIdleClock(canvas, texts, side, step);
+
+  // The font has no degree sign, so a small box stands between the number and its unit.
+  char number[6] = "";
+  const size_t length = strlen(texts.weather);
+  if (length) memcpy(number, texts.weather, length - 1);
+  constexpr int kGap = 26, kDegree = 12;
+  const int dateWidth = width(texts.date, 3);
+  const int weatherWidth = length ? width(number, 3) + 4 + kDegree + width("C", 3) : 0;
+  int x = (middle - (dateWidth + (length ? kGap + weatherWidth : 0)) / 2) & ~1;
+  const int y = middle - 10 + dy;
+  canvas.text(texts.date, x + dx, y, 3, kUsageNote);
+  if (length) {
+    x = (x + dateWidth + kGap + 1) & ~1;
+    canvas.text(number, x + dx, y, 3, 0xFFFF);
+    x = (x + width(number, 3) + 5) & ~1;
+    canvas.bar(x + dx, y, 8, 2, 0xFFFF);
+    canvas.bar(x + dx, y + 6, 8, 2, 0xFFFF);
+    canvas.bar(x + dx, y + 2, 2, 4, 0xFFFF);
+    canvas.bar(x + 6 + dx, y + 2, 2, 4, 0xFFFF);
+    canvas.text(texts.weather + length - 1, x + kDegree + dx, y, 3, 0xFFFF);
+  }
+  for (uint8_t i = 0; i < report.count; ++i) {
+    const auto &tool = report.tools[i];
+    const int center = middle + (2 * i - report.count + 1) * 50;
+    char percent[5];
+    usagePercent(percent, tool, "%");
+    canvas.text(tool.name, ((center - width(tool.name, 2) / 2) & ~1) + dx, middle + 52 + dy, 2, usageColor(report, i));
+    canvas.text(percent, ((center - width(percent, 3) / 2) & ~1) + dx, middle + 78 + dy, 3, usageColor(report, i));
+  }
+}
+
 // Canvas: text(string, x, y, size, color) and bar(x, y, width, height, color) take the top left
 // corner in panel pixels, all even. rings(array, count, dx, dy) draws around the panel's center.
 template <typename Canvas>

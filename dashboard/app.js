@@ -6,7 +6,7 @@ const VARIANTS = {
 const SIZES = {face:[4,21],name:[2,7],title:[45,110],status:[2,7]};
 const DEFAULT_BUTTONS = {userShort:"next",userLong:"wifi",bootShort:"previous",bootLong:"connection",powerShort:"rotate"};
 const BUTTONS = Object.keys(DEFAULT_BUTTONS);
-const DEFAULT_TOUCH = {tap:"none",doubleTap:"usage",hold:"connection",up:"alerts",down:"home",left:"next",right:"previous",tapLeft:"previous",tapRight:"next"};
+const DEFAULT_TOUCH = {tap:"none",doubleTap:"connection",hold:"usage",up:"alerts",down:"home",left:"next",right:"previous",tapLeft:"previous",tapRight:"next"};
 const TOUCH_DEAD_ZONE_PERCENT = 4;
 const TOUCH_LABELS = {tapLeft:boardText("왼쪽 터치"),tapRight:boardText("오른쪽 터치"),doubleTap:boardText("두 번 터치"),hold:boardText("길게 누르기"),up:boardText("위로 스와이프"),down:boardText("아래로 스와이프"),left:boardText("왼쪽으로 스와이프"),right:boardText("오른쪽으로 스와이프")};
 const ACTIONS = {none:boardText("동작 없음"),next:boardText("다음 채팅"),previous:boardText("이전 채팅"),wifi:boardText("Wi-Fi 설정 화면"),first:boardText("첫 채팅"),
@@ -39,12 +39,14 @@ const DESIGN_TASKS = {
   complete:{name:"JARVIS", source:"Codex", title:boardText("문서 정리"), state:"COMPLETE"},
   ready:{name:"DOTS", source:"Codex", title:"", state:"READY"}
 };
-function paintUsage(home, id, idle) {
-  const tools = idle && latest?.usage || [];
+// view: "idle" for the clock, "usage" for the quota, or empty for the character.
+function paintUsage(home, id, view) {
+  const tools = latest?.usage || [];
   const usage = $(".summary-usage", home);
-  usage.hidden = !tools.length;
+  usage.hidden = !view || (view === "usage" && !tools.length);
   home.classList.toggle("shows-usage", !usage.hidden);
-  if (!usage.hidden) usage.replaceChildren(boardUsage(tools, id === "round"));
+  if (!usage.hidden) usage.replaceChildren(view === "idle" ? boardIdle(tools, id === "round", latest?.weather || "")
+    : boardUsage(tools, id === "round"));
   return !usage.hidden;
 }
 function summaryLabel(state, count, focused) {
@@ -1116,8 +1118,10 @@ class BoardView {
     $(".summary-task", home).textContent = focused && highlight === "ready" ? "" : featured?.title || "";
     $(".summary-working", home).textContent = `${STATE_LABELS.WORKING} ${working}`;
     $(".summary-ready", home).textContent = `${STATE_LABELS.READY} ${ready}`;
-    // An idle board shows the remaining quota instead of a character.
-    paintUsage(home, this.id, focused && (highlight === "ready" || (design && this.previewUsage)) && (design || this.data.usageVersion));
+    // An idle board shows a clock instead of a character. Older firmware shows the quota there.
+    const version = design ? 2 : this.data.usageVersion;
+    paintUsage(home, this.id, !focused || !version ? "" : design && this.previewUsage ? "usage"
+      : highlight === "ready" ? (version > 1 ? "idle" : "usage") : "");
   }
   paintBoardAlerts(events, hasAttention) {
     this.screen.dataset.state = hasAttention ? "attention" : "offline";

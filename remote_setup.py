@@ -24,6 +24,7 @@ import agent_sources
 import remote
 import screen_layout
 import terminal
+import weather
 from terminal import pick, say
 import wifi_setup
 
@@ -33,7 +34,7 @@ CONFIG = install.STATE_DIR / "remote.json"
 HERE = Path(__file__).resolve().parent
 CONSOLE_FILES = ("bridge.py", "screen_layout.py", "button_mapping.py", "display_power.py", "connection_log.py",
                  "remote.py", "remote_setup.py", "wifi_setup.py", "custom_art.py", "install.py",
-                 "usage.py", "agent_hub.py", "agent_reports.py", "agent_sources.py", "access_jwt.py", "firmware_update.py", "guided_setup.py", "terminal.py",
+                 "usage.py", "weather.py", "agent_hub.py", "agent_reports.py", "agent_sources.py", "access_jwt.py", "firmware_update.py", "guided_setup.py", "terminal.py",
                  "touch_mapping.py", "render_title.swift")
 PREVIOUS = install.INSTALL_DIR / "previous-console"
 
@@ -226,6 +227,27 @@ def uninstall(everything=False):
             "Tailscale is unchanged. To stop it, run `tailscale funnel --https=443 off` and `tailscale serve --https=8443 off`.")
 
 
+def choose_city(city=None, off=False):
+    if off:
+        weather.save(install.STATE_DIR, None)
+        say("날씨 표시를 껐습니다.", "Turned the temperature off.")
+        return
+    if not city:
+        place = weather.setting(install.STATE_DIR)
+        now = weather.current(install.STATE_DIR) or "-"
+        say(f"날씨 지역: {place['city']} · 현재 {now}" if place else "날씨 지역이 없습니다. 도시 이름을 붙여 실행하세요. 예: weather Seoul",
+            f"Weather: {place['city']} · now {now}" if place else "No city yet. Add its name, for example: weather London")
+        return
+    if not install.STATE_DIR.is_dir():
+        raise RuntimeError(pick("install을 먼저 실행하세요.", "Run `python3 remote_setup.py install` first."))
+    place = weather.find(city)
+    if not place:
+        raise RuntimeError(pick(f"{city}을(를) 찾지 못했어요. 영어 이름으로 다시 해보세요. 예: Busan",
+                                f"Could not find {city}. Try another spelling."))
+    weather.save(install.STATE_DIR, place)
+    say(f"대기 화면에 {place['city']}의 기온을 표시합니다.", f"The idle screen shows the temperature in {place['city']}.")
+
+
 def status_json(binary, *arguments):
     output = subprocess.check_output([binary, *arguments, "--json"], text=True).strip()
     return json.loads(output) if output else {}
@@ -374,6 +396,10 @@ def main():
                                             "Install or update everything step by step."))
     commands.add_parser("board", help=pick("USB로 연결한 보드에 펌웨어를 올리고 등록합니다.",
                                             "Write the firmware to a USB board and pair it."))
+    forecast = commands.add_parser("weather", help=pick("대기 화면에 표시할 날씨 지역을 정합니다.",
+                                                        "Choose the city whose temperature the idle screen shows."))
+    forecast.add_argument("city", nargs="?", help=pick("도시의 영어 이름. 예: Seoul", "Name of the city, such as London"))
+    forecast.add_argument("--off", action="store_true", help=pick("기온을 표시하지 않습니다.", "Hide the temperature."))
     commands.add_parser("check", help=pick("설치와 연결 상태를 점검합니다.", "Check the installation and the connections."))
     remover = commands.add_parser("uninstall", help=pick("이 Mac에서 에이전트 보드를 지웁니다.", "Remove Agent Board from this Mac."))
     remover.add_argument("--all", action="store_true", help=pick("보드 설정과 기록도 지웁니다.", "Also delete board settings and history."))
@@ -426,6 +452,8 @@ def main():
         guided_setup.start(setup, connect_agent)
     elif options.command == "board":
         guided_setup.setup_board()
+    elif options.command == "weather":
+        choose_city(options.city, options.off)
     elif options.command == "check":
         check()
     elif options.command == "uninstall":

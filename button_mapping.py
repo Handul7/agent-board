@@ -44,7 +44,7 @@ def for_device(mapping, supports_display, version=1):
     if not supports_display:
         unavailable["pair"] = "none"
     if version < 4:
-        unavailable["usage"] = "first"
+        unavailable["usage"] = "connection"
     if version < 3:
         unavailable["rotate"] = "none"
     if version < 2:

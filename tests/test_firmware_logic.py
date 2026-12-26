@@ -53,7 +53,7 @@ int main() {
   CHECK(sent * 8 < side * side);
 
   TouchMapping touch;
-  CHECK(touch.action(Gesture::DoubleTap) == Action::Usage);
+  CHECK(touch.action(Gesture::DoubleTap) == Action::Connection && touch.action(Gesture::Hold) == Action::Usage);
   CHECK(touch.read("$045871221,4" + 1) && touch.action(Gesture::DoubleTap) == Action::First);
   CHECK(touch.read("0:5871221,4") && touch.action(Gesture::DoubleTap) == Action::Usage);
   CHECK(!touch.read("095871221,4") && !touch.read("0;5871221,4") && !touch.read("0/5871221,4"));
@@ -85,7 +85,26 @@ int main() {
   CHECK(usageRing(report, 0).paint(146, 146, color) && color == kUsageTrack);
   CHECK(usageRing(report, 1).paint(0, -184, color) && color == kUsageTrack);
   CHECK(!usageRing(report, 0).paint(0, 0, color));
+  // The idle ring: the first tool fills from the bottom up the left side, the second over the top.
+  CHECK(report.read("a,50,0,5h;b,0,0,5h;c,100,0,5h"));
+  const IdleRing ring(report, 214);
+  const auto at = [&](float turn, uint16_t &out) {
+    return ring.paint(207 * std::sin(turn * 2 * float(M_PI)), -207 * std::cos(turn * 2 * float(M_PI)), out);
+  };
+  CHECK(at(0.55f, color) && color == usageColor(report, 0));
+  CHECK(at(0.80f, color) && color == kUsageTrack);
+  CHECK(at(0, color) && color == kUsageTrack);
+  CHECK(at(0.3f, color) && color == usageColor(report, 2));
+  CHECK(!at(0.5f, color) && !ring.paint(0, 0, color));
   CHECK(report.read("") && !report.count);
+
+  const IdleTexts texts(1798290000, 540, "-3C");
+  CHECK(!strcmp(texts.clock, "22:00") && !strcmp(texts.date, "Sat 26 Dec") && !strcmp(texts.weather, "-3C"));
+  CHECK(!strcmp(IdleTexts(1835395200, 0, "").date, "Tue 29 Feb") && !strcmp(IdleTexts(0, 0, "").clock, "--:--"));
+  char temperature[6] = "";
+  CHECK(readWeather("-12C", temperature) && !strcmp(temperature, "-12C"));
+  for (const char *bad : {"C", "-C", "12", "1xC", "-1234C"}) CHECK(!readWeather(bad, temperature));
+  CHECK(readWeather("", temperature) && !*temperature);
 
   ApprovalReminder reminder;
   const uint32_t due = ApprovalReminder::kDelayMs;

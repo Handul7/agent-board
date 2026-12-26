@@ -131,8 +131,8 @@
     setText($("b", caption), focused && data ? actor.toUpperCase() : VARIANTS[id].name);
     setText($(".desk-source", caption), focused ? task.source || "" : "");
     setText($(".desk-connection", caption), connection);
-    const quota = paintUsage($(".screen-home", screen), id, focused && data && state === "ready" && !prefs.actor && !prefs.badge);
-    if (quota) setText($("b", caption), VARIANTS[id].name);
+    const idle = paintUsage($(".screen-home", screen), id, focused && data && state === "ready" && !prefs.actor && !prefs.badge ? "idle" : "");
+    if (idle) setText($("b", caption), VARIANTS[id].name);
     const canvas = $("canvas", screen);
     if (data) BoardPortraits.attach(canvas, actor, state, board.art?.[actor]);
     else canvas.motion = null;

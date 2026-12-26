@@ -172,6 +172,7 @@ uint16_t drawnFrame = UINT16_MAX;
 BoardView page = BoardView::Focus;
 BoardOverview overview;
 UsageReport usage;
+char weather[6] = "";
 bool redrawRequired = true;
 bool awaitingViewQuery = false;
 bool linkedBefore = false;
@@ -641,11 +642,13 @@ void drawFocus(uint32_t now, uint8_t state, const Roster::Card &card, uint16_t c
 const char *connectionStage();
 const char *drawnHomeStage = "";
 
-// Character view shows the remaining quota while no task needs the screen, or when asked for it.
+// Character view gives way to the quota when asked for it, and to a clock while no task needs the screen.
 bool usageAsked = false;
 
-bool usageShown(uint8_t state) {
-  return page == BoardView::Focus && liveMode && usage.count && (!state || usageAsked);
+bool usageShown() { return page == BoardView::Focus && liveMode && usage.count && usageAsked; }
+
+bool idleShown(uint8_t state) {
+  return page == BoardView::Focus && liveMode && !state && !usageShown() && time(nullptr) >= 1700000000;
 }
 
 struct PanelCanvas {
@@ -657,7 +660,8 @@ struct PanelCanvas {
     fillPanelRect(x, y, width, height, color);
   }
 
-  void rings(const UsageRing *rings, uint8_t count, int16_t dx, int16_t dy) {
+  template <typename Ring>
+  void rings(const Ring *rings, uint8_t count, int16_t dx, int16_t dy) {
     if (!count) return;
     const int16_t radius = rings[0].radius;
     const int32_t hole = rings[count - 1].inner;
@@ -705,6 +709,34 @@ void drawUsageHome(uint8_t state, uint16_t count) {
   focusDrawn = {true, false, state, count, 0};
 }
 
+// What the idle screen shows. A new minute replaces only the clock.
+struct IdleDrawn {
+  UsageReport usage;
+  IdleTexts texts{0, 0, ""};
+  uint8_t step = 0;
+} idleDrawn;
+
+void drawIdleHome() {
+  const time_t now = time(nullptr);
+  idleDrawn = {usage, IdleTexts(now, displayPower.offset, weather), usageStep(now)};
+  PanelCanvas canvas;
+  drawIdle(canvas, idleDrawn.usage, idleDrawn.texts, kWidth, idleDrawn.step);
+  focusDrawn = {true, false, 0, 0, 0};
+}
+
+void refreshIdleHome() {
+  const time_t now = time(nullptr);
+  const IdleTexts texts(now, displayPower.offset, weather);
+  if (!(usage == idleDrawn.usage) || usageStep(now) != idleDrawn.step || strcmp(texts.date, idleDrawn.texts.date) ||
+      strcmp(texts.weather, idleDrawn.texts.weather)) {
+    drawStatus();
+  } else if (strcmp(texts.clock, idleDrawn.texts.clock)) {
+    idleDrawn.texts = texts;
+    PanelCanvas canvas;
+    drawIdleClock(canvas, texts, kWidth, idleDrawn.step);
+  }
+}
+
 void drawHome(uint32_t now) {
   if (!liveMode) {
     drawStatusFrame(kMuted);
@@ -721,8 +753,12 @@ void drawHome(uint32_t now) {
   const uint16_t accent = kStatuses[state].color;
   const auto card = featuredCard(state, now);
   const uint16_t primary = primaryCount(counts, state);
-  if (usageShown(state)) {
+  if (usageShown()) {
     drawUsageHome(state, primary);
+    return;
+  }
+  if (idleShown(state)) {
+    drawIdleHome();
     return;
   }
   if (page == BoardView::Focus) {
@@ -858,7 +894,7 @@ void redrawContent(uint32_t now) {
     const uint8_t state = homeStatus(counts);
     const auto card = featuredCard(state, now);
     if (page == BoardView::Focus) {
-      const bool showingUsage = usageShown(state);
+      const bool showingUsage = usageShown();
       if (!showingUsage && (state != focusDrawn.state || primaryCount(counts, state) != focusDrawn.count)) {
         drawStatus();
         return;
@@ -879,6 +915,14 @@ void redrawContent(uint32_t now) {
         if (now - checkedAt >= 1000) {
           checkedAt = now;
           if (usageNotesChanged()) drawStatus();
+        }
+        return;
+      }
+      if (idleShown(state)) {
+        static uint32_t refreshedAt = 0;
+        if (now - refreshedAt >= 1000) {
+          refreshedAt = now;
+          refreshIdleHome();
         }
         return;
       }
@@ -1087,9 +1131,8 @@ bool applyUsage(const char *frame) {
   UsageReport next;
   if (!next.read(frame)) return false;
   if (next == usage) return true;
-  const bool shown = focusDrawn.valid && (!focusDrawn.state || usageAsked);
   usage = next;
-  if (page == BoardView::Focus && shown) drawStatus();
+  if (usageShown()) drawStatus();  // The idle screen compares by itself.
   return true;
 }
 
@@ -1261,6 +1304,7 @@ bool applySnapshot(char *frames) {
       case '>': valid = applyOverview(line + 1); break;
       case '-': valid = applyNotice(line + 1); break;
       case '=': valid = applyUsage(line + 1); break;
+      case '_': valid = readWeather(line + 1, weather); break;
       default: valid = false;
     }
     line = end + 1;
@@ -1310,7 +1354,8 @@ void readNetwork() {
 
 bool frameStart(int input) {
   return input == '!' || input == ')' || input == '^' || input == '#' || input == '~' || input == '%' ||
-         input == '&' || input == '[' || input == '*' || input == '$' || input == '>' || input == '-' || input == '=';
+         input == '&' || input == '[' || input == '*' || input == '$' || input == '>' || input == '-' || input == '=' ||
+         input == '_';
 }
 
 void switchCard(Action action) {
@@ -1652,6 +1697,7 @@ void readUsbFrame(int input) {
     if (type == '>' && applyOverview(large->usb)) Serial.println("VIEWS OK");
     if (type == '-' && applyNotice(large->usb)) Serial.println("ALERT OK");
     if (type == '=' && applyUsage(large->usb)) Serial.println("USAGE OK");
+    if (type == '_' && readWeather(large->usb, weather)) Serial.println("WEATHER OK");
     if (type == '#' && applyLayout(large->usb)) Serial.println("LAYOUT OK");
     if (type == '%' && applyButtons(large->usb)) Serial.println("BUTTONS OK");
     if (type == '$' && applyTouchMapping(large->usb)) Serial.println("TOUCH OK");
@@ -1797,6 +1843,7 @@ void loop() {
       Serial.println("VIEWS V2");
       awaitingViewQuery = true;
     } else if (input == 'u') {
+      Serial.println("USAGE V2");
       Serial.println("USAGE V1");
     } else if (input == ']') {
       Serial.println("DISPLAY V4");

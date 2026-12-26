@@ -18,6 +18,7 @@ import time
 import agent_hub
 import agent_sources
 import usage
+import weather
 
 
 # Matches install.STATE_DIR (install.py imports this module, so the path is repeated here).
@@ -533,6 +534,7 @@ def run(state_dir, device_serial, codex_root, board="square"):
     view_version = 0
     usage_version = 0
     applied_usage = None
+    applied_weather = None
     applied_overview = None
     applied_power = None
     applied_art = {}
@@ -557,6 +559,7 @@ def run(state_dir, device_serial, codex_root, board="square"):
                 view_version = 0
                 usage_version = 0
                 applied_usage = None
+                applied_weather = None
                 applied_overview = None
                 applied_power = None
                 applied_art.clear()
@@ -647,6 +650,10 @@ def run(state_dir, device_serial, codex_root, board="square"):
                     usage_frame = usage.encode(usage.load(state_dir))
                     if usage_frame != applied_usage and apply_setting(connection, usage_frame, b"USAGE OK"):
                         applied_usage = usage_frame
+                if usage_version >= 2:
+                    weather_frame = weather.encode(weather.current(state_dir))
+                    if weather_frame != applied_weather and apply_setting(connection, weather_frame, b"WEATHER OK"):
+                        applied_weather = weather_frame
                 view = "agent"
                 if view_version:
                     desired = overview, sources

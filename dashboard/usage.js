@@ -1,4 +1,4 @@
-/* The board's quota screen as SVG, in the same coordinates as firmware/AgentScreen/UsageView.h. */
+/* The board's idle and quota screens as SVG, in the same coordinates as firmware/AgentScreen/UsageView.h. */
 const USAGE_COLORS = ["#d97757", "#4e8cff", "#10a37f"];  // Claude, Gemini and GPT brand colors.
 const USAGE_NOTE = "#9c9bde", USAGE_LOW_COLOR = "#ff4d4d";
 const USAGE_LOW = 20;
@@ -15,36 +15,85 @@ function usageNote(item) {
   return `${item.label} resets ${Math.round(minutes / size)}${unit}`;
 }
 
-function boardUsage(tools, round) {
-  const shown = tools.map((tool, index) => {
+const usagePercent = (tool, unit) => tool.left === null ? "--" : tool.left + unit;
+
+function usageShown(tools) {
+  return tools.map((tool, index) => {
     if (!tool.windows.length) return {name:tool.name, left:null, note:"No data yet", color:USAGE_NOTE, noteColor:USAGE_NOTE};
     const item = usageTightest(tool);
     const low = item.left <= USAGE_LOW;
     return {name:tool.name, left:item.left, note:usageNote(item),
       color:low ? USAGE_LOW_COLOR : USAGE_COLORS[index], noteColor:low ? USAGE_LOW_COLOR : USAGE_NOTE};
   });
-  const percent = (tool, unit) => tool.left === null ? "--" : tool.left + unit;
+}
+
+function boardPicture(side, label) {
   const make = (tag, attributes, text) => {
     const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
     for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
     if (text !== undefined) node.textContent = text;
     return node;
   };
-  const side = round ? 466 : 480;
-  const svg = make("svg", {viewBox:`0 0 ${side} ${side}`, class:"board-usage", role:"img",
-    "aria-label":shown.map(tool => `${tool.name} ${percent(tool, "%")}`).join(", ")});
+  const svg = make("svg", {viewBox:`0 0 ${side} ${side}`, class:"board-usage", role:"img", "aria-label":label});
   // A character of the board's font is 6 × 8 units, scaled by its size.
   const text = (value, x, y, size, fill, anchor = "start") => {
     const width = value.length * 6 * size - size;
     svg.append(make("text", {x, y:y + 7 * size, fill, "text-anchor":anchor, "font-size":9.6 * size,
       textLength:width, lengthAdjust:"spacingAndGlyphs"}, value));
   };
+  return {svg, make, text};
+}
+
+/* The idle screen, the same on both boards: one ring of three parts around the time. temperature: 3C or empty. */
+function boardIdle(tools, round, temperature) {
+  const side = round ? 466 : 480, middle = side / 2;
+  const shown = usageShown(tools), now = new Date();
+  const clock = [now.getHours(), now.getMinutes()].map(value => String(value).padStart(2, "0")).join(":");
+  const [, month, day] = now.toDateString().split(" ");
+  const date = `${now.toDateString().slice(0, 3)} ${Number(day)} ${month}`;
+  const degrees = temperature && `${temperature.slice(0, -1)}°${temperature.slice(-1)}`;
+  const {svg, make, text} = boardPicture(side, [clock, date, degrees,
+    ...shown.map(tool => `${tool.name} ${usagePercent(tool, "%")}`)].filter(Boolean).join(", "));
+  const part = 2 * Math.PI / shown.length, gap = 0.13, radius = 207;
+  const arc = (from, to, color) => {
+    const point = angle => `${middle + radius * Math.sin(angle)} ${middle - radius * Math.cos(angle)}`;
+    svg.append(make("path", {d:`M ${point(from)} A ${radius} ${radius} 0 ${to - from > Math.PI ? 1 : 0} 1 ${point(to)}`,
+      fill:"none", stroke:color, "stroke-width":14, "stroke-linecap":"round"}));
+  };
+  shown.forEach((tool, index) => {
+    const from = Math.PI + index * part + gap / 2, length = part - gap;
+    arc(from, from + length, "#21263a");
+    if (tool.left) arc(from, from + length * tool.left / 100, tool.color);
+  });
+  text(clock, middle, middle - 116, 10, "#ffffff", "middle");
+  const width = (value, size) => value.length * 6 * size - size;
+  const total = width(date, 3) + (temperature ? 26 + width(temperature.slice(0, -1), 3) + 16 + width("C", 3) : 0);
+  let x = middle - total / 2;
+  text(date, x, middle - 10, 3, USAGE_NOTE);
+  if (temperature) {
+    x += width(date, 3) + 26;
+    text(temperature.slice(0, -1), x, middle - 10, 3, "#ffffff");
+    x += width(temperature.slice(0, -1), 3) + 4;
+    svg.append(make("rect", {x:x + 1, y:middle - 9, width:6, height:6, fill:"none", stroke:"#ffffff", "stroke-width":2}));
+    text(temperature.slice(-1), x + 12, middle - 10, 3, "#ffffff");
+  }
+  shown.forEach((tool, index) => {
+    const center = middle + (2 * index - shown.length + 1) * 50;
+    text(tool.name, center, middle + 52, 2, tool.color, "middle");
+    text(usagePercent(tool, "%"), center, middle + 78, 3, tool.color, "middle");
+  });
+  return svg;
+}
+
+function boardUsage(tools, round) {
+  const shown = usageShown(tools), side = round ? 466 : 480;
+  const {svg, make, text} = boardPicture(side, shown.map(tool => `${tool.name} ${usagePercent(tool, "%")}`).join(", "));
   if (!round) {
     text("Quota left", 240, 34, 3, "#57f0e7", "middle");
     shown.forEach((tool, index) => {
       const y = 84 + index * 126;
       text(tool.name, 46, y + 8, 4, tool.color);
-      text(percent(tool, "%"), 430, y, 5, tool.color, "end");
+      text(usagePercent(tool, "%"), 430, y, 5, tool.color, "end");
       svg.append(make("rect", {x:46, y:y + 50, width:384, height:14, fill:"#21263a"}));
       svg.append(make("rect", {x:46, y:y + 50, width:3.84 * tool.left, height:14, fill:tool.color}));
       text(tool.note, 46, y + 74, 2, tool.noteColor);
@@ -63,7 +112,7 @@ function boardUsage(tools, round) {
     const y = 156 + index * 64;
     text(tool.name, 116, y, 3, tool.color);
     text(tool.note.replace(/^.*(?=resets)/, ""), 116, y + 28, 2, tool.noteColor);
-    text(percent(tool, ""), 350, y + 2, 5, tool.color, "end");
+    text(usagePercent(tool, ""), 350, y + 2, 5, tool.color, "end");
   });
   return svg;
 }

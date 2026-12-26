@@ -54,6 +54,7 @@ Run these in the `agent-board` folder in your home folder.
 | Update everything | the install command again |
 | Add a board | `python3 remote_setup.py board` |
 | Connect an agent | `python3 remote_setup.py claude` (or `muse`, `antigravity`) |
+| Show the outdoor temperature | `python3 remote_setup.py weather London` |
 | Find out what is wrong | `python3 remote_setup.py check` |
 | Remove Agent Board | `python3 remote_setup.py uninstall` |
 

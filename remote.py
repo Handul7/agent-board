@@ -28,6 +28,7 @@ import firmware_update
 import screen_layout
 import touch_mapping
 import usage
+import weather
 import wifi_setup
 
 
@@ -148,6 +149,8 @@ class State:
             pair = display_power.pairing(self.state_dir, board).get("id") if supports_display else None
             art = custom_art.load(self.state_dir, board) if display_version >= 4 else None
             usage_frame = usage.encode(self.usage()) if usage_version else b""
+            if usage_version >= 2:
+                usage_frame += weather.encode(self.weather())
             identity = json.dumps([layout, buttons, touch, power, art, manual, offset if supports_display else None, pair, data,
                                    display_version, rotation, touch_version, focus_packet, overview if view_version else None,
                                    usage_frame.decode("ascii")],
@@ -183,6 +186,9 @@ class State:
 
     def usage(self):
         return usage.current(usage.demo(time.time())) if self.demo else usage.load(self.state_dir)
+
+    def weather(self):
+        return "3C" if self.demo else weather.current(self.state_dir)
 
     def status(self):
         with self.lock:
@@ -278,7 +284,7 @@ class State:
                 "origin": urls, "adminOrigin": config.get("cloudflareOrigin") or config.get("adminOrigin", ""),
                 "adminAuth": cloudflare_mode(config),
                 "boards": boards, "now": time.time(), "timezone": display_power.timezone()[1],
-                "usage": self.usage(),
+                "usage": self.usage(), "weather": self.weather(),
                 "hub": self.hub(boards["square"]["cards"]),
             }
 
@@ -482,19 +488,22 @@ class Admin(Handler):
                 screen = display_power.device_report(report.get("screen", ""))
                 if not screen:
                     raise ValueError("BLE 화면 응답을 확인하세요.")
-                usage_version = int(report.get("usage") is True)
+                current = report.get("idle") is True  # Firmware with the idle clock.
+                usage_version = 2 if current else int(report.get("usage") is True)
+                buttons_version, touch_version = (4, 5) if current else (3, 4)
                 with state.lock:
                     display_power.sync_rotation(state.state_dir, board, screen)
-                    revision, packet = state.packet(board, report["selected"], 3, 4, 4, True, 2, usage_version)
+                    revision, packet = state.packet(board, report["selected"], buttons_version, 4, touch_version,
+                                                    True, 2, usage_version)
                     applied = report["revision"] == revision.strip('"')
                     if report["revision"] and not report.get("usb"):
                         state.ble_heartbeats[board] = {
                             "time": time.time(), "selected": report["selected"], "rssi": None,
                             "applied": revision if applied else "",
                             "layout": screen_layout.load(state.state_dir, board),
-                            "buttons": button_mapping.load(state.state_dir, board), "buttonsVersion": 3,
+                            "buttons": button_mapping.load(state.state_dir, board), "buttonsVersion": buttons_version,
                             "supportsPriority": True, "touch": touch_mapping.load(state.state_dir, board),
-                            "touchVersion": 4, "supportsDisplay": True, "displayVersion": 4,
+                            "touchVersion": touch_version, "supportsDisplay": True, "displayVersion": 4,
                             "power": display_power.load(state.state_dir, board),
                             "art": custom_art.load(state.state_dir, board), "screen": screen,
                             "view": "focus" if report["view"] == 0 and report.get("focus") is True else
@@ -654,7 +663,7 @@ class Device(Handler):
         view_version = int(self.headers.get("X-Board-Views") == "1")
         if view_version and self.headers.get("X-Board-View-Hints") == "1":
             view_version = 2
-        usage_version = int(self.headers.get("X-Board-Usage") == "1")
+        usage_version = {"1": 1, "2": 2}.get(self.headers.get("X-Board-Usage"), 0)
         reported_view = self.headers.get("X-Board-View", "agent")
         view = reported_view if view_version and reported_view in bridge.BOARD_VIEWS else "agent"
         if view == "home" and self.headers.get("X-Board-Focus") == "1":
@@ -732,6 +741,7 @@ def main():
                 state.state_dir, state.codex_root, lambda: antigravity.registered(state.state_dir),
                 lambda: claude.registered(state.state_dir) and claude.snapshot(state.state_dir)["seen"])
             threading.Thread(target=collector.run, args=(stop,), daemon=True).start()
+            threading.Thread(target=weather.Reader(state.state_dir).run, args=(stop,), daemon=True).start()
             diagnostics = connection_log.ConnectionLog(state.state_dir / "connection.log", BOARD_ONLINE_SECONDS)
             threading.Thread(target=diagnostics.run, args=(state, stop), daemon=True).start()
         print(f"Dashboard: http://127.0.0.1:{admin.server_port}", flush=True)

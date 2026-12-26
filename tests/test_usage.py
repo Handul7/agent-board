@@ -10,8 +10,10 @@ import touch_mapping
 import agent_sources
 import remote
 import usage
+import weather
 
 NOW = 1_798_270_800
+PLACE = {"city": "Berlin, Germany", "latitude": 52.5, "longitude": 13.4, "unit": "C"}
 
 
 def codex_line(used, resets, limit="codex", at="2026-12-26T07:00:00.000Z"):
@@ -107,14 +109,14 @@ class UsageTests(unittest.TestCase):
 
     def test_older_firmware_receives_an_action_it_knows(self):
         touch = dict(touch_mapping.DEFAULT, up="alerts")
-        self.assertEqual(touch_mapping.encode(touch, 5), b"$0:5871221,4\n")
-        self.assertEqual(touch_mapping.encode(touch, 4), b"$045871221,4\n")
+        self.assertEqual(touch_mapping.encode(touch, 5), b"$05:871221,4\n")
+        self.assertEqual(touch_mapping.encode(touch, 4), b"$055871221,4\n")
         self.assertNotIn(b":", touch_mapping.encode(touch, 1))
         with self.assertRaises(ValueError):
             touch_mapping.validate(dict(touch, up="rotate"))
         buttons = dict(button_mapping.DEFAULT, bootLong="usage")
         self.assertEqual(button_mapping.encode(button_mapping.for_device(buttons, True, 4)), b"%132:9\n")
-        self.assertEqual(button_mapping.encode(button_mapping.for_device(buttons, True, 3)), b"%13249\n")
+        self.assertEqual(button_mapping.encode(button_mapping.for_device(buttons, True, 3)), b"%13259\n")
 
     def test_a_failed_source_keeps_its_last_numbers(self):
         old = {"GPT": {"time": NOW, "windows": [usage.window(300, 50, 0)]}}
@@ -154,6 +156,36 @@ class UsageTests(unittest.TestCase):
         new, packet = state.packet("square", 0, 3, 4, 4, True, 2, 1)
         self.assertTrue(packet.endswith(b"\n=Claude,-,0,-;Gemini,-,0,-;GPT,50,0,5h\n"))
         self.assertNotEqual(old, new)
+        (self.root / weather.SETTING).write_text(json.dumps(PLACE))
+        (self.root / weather.READING).write_text(json.dumps({"time": remote.time.time(), "text": "-3C"}))
+        self.assertTrue(state.packet("square", 0, 4, 4, 5, True, 2, 2)[1].endswith(b";GPT,50,0,5h\n_-3C\n"))
+
+    def test_weather_is_off_until_a_city_is_chosen(self):
+        reader = weather.Reader(self.root)
+        with mock.patch.object(weather, "fetch") as fetch:
+            reader.update(NOW)
+            fetch.assert_not_called()
+            fetch.return_value = {"results": [
+                {"name": "Berlin", "feature_code": "PPL", "country_code": "US", "population": 9367, "latitude": 1, "longitude": 1},
+                {"name": "Berlin", "feature_code": "MT", "population": 10 ** 8, "latitude": 2, "longitude": 2},
+                {"name": "Berlin", "feature_code": "PPLC", "country_code": "DE", "country": "Germany",
+                 "population": 3426354, "latitude": 52.52437, "longitude": 13.41053}]}
+            place = weather.find("Berlin")
+            self.assertEqual(place, PLACE)
+            weather.save(self.root, place)
+            fetch.return_value = {"current": {"temperature_2m": -2.6}}
+            reader.update(NOW)
+            self.assertEqual(weather.current(self.root, NOW + 60), "-3C")
+            calls = fetch.call_count
+            reader.update(NOW + 60)
+            self.assertEqual(fetch.call_count, calls)
+            self.assertEqual(weather.current(self.root, NOW + weather.KEEP_SECONDS + 1), "")
+            fetch.side_effect = OSError
+            with self.assertRaises(OSError):
+                reader.update(NOW + weather.READ_SECONDS)
+            reader.update(NOW + weather.READ_SECONDS + 60)  # Waits before it asks again.
+            weather.save(self.root, None)
+            self.assertEqual(weather.current(self.root, NOW + 60), "")
 
 
 if __name__ == "__main__":
