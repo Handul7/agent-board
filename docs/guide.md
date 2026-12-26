@@ -58,7 +58,7 @@ Start with `python3 remote_setup.py check`.
 | --- | --- |
 | The dashboard does not open | `python3 remote_setup.py install` |
 | The board is not found | Use a cable that carries data. Hold **BOOT** while plugging in USB, then run `board` again |
-| An agent shows **Waiting** | Start a new session in it and send a message. In Codex, trust the entries under **Hooks** first |
+| An agent shows **Awaiting activity** | Start a new session in it and send a message. In Codex, trust the entries under **Hooks** first |
 | Claude quota is missing | It needs a Pro or Max plan and the `claude` command in Terminal. Your own status line is left alone and then no quota is shown |
 | The board is offline on Wi-Fi | Check that the Mac is awake. Hold the display to see whether the board waits for Wi-Fi, its address, the clock or the host |
 
