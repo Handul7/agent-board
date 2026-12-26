@@ -1,6 +1,6 @@
 # Build firmware
 
-Most people do not need this page: `python3 remote_setup.py board` writes the ready-made firmware from the latest [release](https://github.com/Handul7/agent-board/releases).
+Most people do not need this page: `python3 remote_setup.py board` writes the ready-made firmware from the latest [release](https://github.com/Handul7/Agent-Board/releases).
 
 The source is in [firmware/AgentScreen](../firmware/AgentScreen). Select the exact model printed on the back of your board.
 

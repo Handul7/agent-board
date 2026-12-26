@@ -17,7 +17,7 @@ import install
 from terminal import ask, explain, pick, say
 
 
-RELEASE = "https://github.com/Handul7/agent-board/releases/latest/download/"
+RELEASE = "https://github.com/Handul7/Agent-Board/releases/latest/download/"
 TOOLS = install.INSTALL_DIR / "tools"
 PACKAGES = "esptool==4.8.1", "pyserial==3.5"  # The last esptool series that runs on Apple's Python 3.9.
 FLASH_BOARD = {"16MB": "square", "32MB": "round"}

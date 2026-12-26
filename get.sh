@@ -1,6 +1,6 @@
 #!/bin/bash
 # Agent Board installer for macOS:
-#   curl -fsSL https://raw.githubusercontent.com/Handul7/agent-board/main/get.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/Handul7/Agent-Board/main/get.sh | bash
 set -euo pipefail
 
 main() {
@@ -21,7 +21,7 @@ main() {
     echo "$folder already exists. Set AGENT_BOARD_HOME to another folder. / 이미 있는 폴더예요. AGENT_BOARD_HOME으로 다른 폴더를 지정하세요." >&2
     exit 1
   else
-    git clone --depth 1 https://github.com/Handul7/agent-board.git "$folder"
+    git clone --depth 1 https://github.com/Handul7/Agent-Board.git "$folder"
   fi
   cd "$folder"
   # The script itself arrives on standard input, so read the answers from the terminal.
