@@ -598,7 +598,7 @@ class BoardView {
       : returning ? this.data.lastMethod === "ble" ? "Bluetooth 설정을 열고 전송 시작을 눌러 보드를 다시 선택하세요."
         : this.data.lastMethod === "usb" ? "마지막 연결은 USB예요. 데이터 케이블로 이 Mac에 다시 연결하세요."
         : "마지막 연결은 Wi-Fi예요. 보드 전원과 2.4GHz 공유기 또는 핫스팟을 확인하세요."
-      : "펌웨어를 올린 보드를 Mac에 USB로 연결하거나, Wi-Fi로 등록하세요.");
+      : "보드를 이 Mac에 USB로 연결하고 agent-board 폴더에서 python3 remote_setup.py board를 실행하세요.");
     $(".setup-wifi", setup).hidden = demo || this.data.lastMethod === "ble";
     $(".setup-ble", setup).hidden = demo;
   }
@@ -1368,6 +1368,24 @@ try {
   if (Object.hasOwn(VARIANTS, savedBoard)) { selectedBoard = savedBoard; chooseBoard = false; }
 } catch {}
 
+// Every board model in VARIANTS gets a button, so a new model needs no markup.
+function boardButtons(attribute, className = "") {
+  return Object.entries(VARIANTS).map(([id, {name}]) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = className;
+    button.setAttribute(attribute, id);
+    const icon = document.createElement("span");
+    icon.className = "ui-icon icon-" + id;
+    icon.setAttribute("aria-hidden", "true");
+    const label = document.createElement("span");
+    label.textContent = name;
+    button.append(icon, label);
+    return button;
+  });
+}
+$("#board-picker").append(...boardButtons("data-board", "plain"));
+
 function showSelectedBoard() {
   const picker = $("#board-picker");
   for (const button of picker.querySelectorAll("button")) {
@@ -1391,6 +1409,7 @@ function selectBoard(id) {
   chooseBoard = false;
   try { localStorage.setItem("agent-board-profile", selectedBoard); } catch {}
   showSelectedBoard();
+  document.dispatchEvent(new CustomEvent("board-selected"));
 }
 $("#board-picker").addEventListener("click", event => {
   const button = event.target.closest("button[data-board]");

@@ -12,21 +12,21 @@
   const storageKey = "agent-board-desk";
   const units = {};
   const settings = {};
-  const shown = {};
-  let hiddenBoard;
+  let shown;
   const idle = {name:"DOTS", state:"READY", title:"", source:""};
   const DEMO_KEYS = Object.keys(DESIGN_TASKS);
+  const switcher = $(".desk-switch", root);
+  switcher.append(...boardButtons("data-device"));
   const order = ["NEEDS YOU", "WORKING", "COMPLETE", "READY"];
   let mode = "focus";
-  let active = selectedBoard;
+  let active = selectedBoard;  // Desk and board settings share one selection.
   let data = latest;
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(storageKey)) || {}; } catch {}
   if (saved.mode === "home") mode = "home";
-  if (Object.hasOwn(VARIANTS, saved.active)) active = saved.active;
 
   function save() {
-    try { localStorage.setItem(storageKey, JSON.stringify({mode, active, settings})); } catch {}
+    try { localStorage.setItem(storageKey, JSON.stringify({mode, settings})); } catch {}
   }
 
   for (const id of Object.keys(VARIANTS)) {
@@ -39,7 +39,7 @@
     };
     const unit = $("#desk-device").content.firstElementChild.cloneNode(true);
     unit.classList.add(id);
-    unit.addEventListener("click", () => openEditor(id));
+    unit.addEventListener("click", () => openEditor());
     $(".desk-pair", root).append(unit);
     units[id] = unit;
   }
@@ -75,7 +75,7 @@
     return [...board.cards].sort((a,b) => order.indexOf(a.state) - order.indexOf(b.state));
   }
 
-  function taskFor(id, cards, other) {
+  function taskFor(id, cards) {
     const board = data?.boards[id];
     if (!cards.length) return idle;
     const pinned = cards.find(card => card.badge === settings[id].badge);
@@ -85,19 +85,14 @@
       const selected = cards.find(card => card.badge === board.selected);
       if (selected) return selected;
     }
-    // Each board assigns its own portraits. Break ties without demoting an alert.
-    if (!other) return cards[0];
-    const alternatives = cards.filter(card => card.badge !== other.badge);
-    const first = alternatives[0];
-    if (!first) return idle;
-    return alternatives.find(card => card.state === first.state && card.name !== other.name) || first;
+    return cards[0];
   }
 
   function setText(node, value) {
     if (node.textContent !== value) node.textContent = value;
   }
 
-  function paint(id, other) {
+  function paint(id) {
     const unit = units[id];
     const board = data?.boards[id];
     const prefs = settings[id];
@@ -111,7 +106,7 @@
     }, {ready:0,working:0,attention:0,complete:0});
     // A pinned task never overrides the team totals on the overview.
     const priority = counts.attention ? "NEEDS YOU" : counts.working ? "WORKING" : "READY";
-    const task = focused ? taskFor(id, cards, other)
+    const task = focused ? taskFor(id, cards)
       : cards.find(card => card.state === priority) || {...idle, state:priority};
     const actor = (focused && prefs.actor) || task.name.toLowerCase();
     const state = STATES[task.state] || "ready";
@@ -121,8 +116,7 @@
     const connection = !board ? boardText(sessionExpired ? "세션 만료" : hostUnavailable ? "Mac 응답 없음" : "연결 확인 중")
       : data.demo ? "" : !board.method ? (board.paired ? boardText("오프라인") : statusOf(board)[0])
       : board.screen?.screenOn === false ? boardText("화면 꺼짐") : "";
-    unit.dataset.active = String(active === id);
-    unit.setAttribute("aria-expanded", String(active === id && !editor.hidden));
+    unit.setAttribute("aria-expanded", String(!editor.hidden));
     unit.setAttribute("aria-label", [VARIANTS[id].name, actor.toUpperCase(), status, title, connection, boardText("화면 편집")].filter(Boolean).join(" · "));
     screen.classList.toggle("focused", focused);
     screen.dataset.state = data ? state : "offline";
@@ -143,27 +137,17 @@
     if (data) BoardPortraits.attach(canvas, actor, state, board.art?.[actor]);
     else canvas.motion = null;
     canvas.hidden = !data;
-    return {badge:task.badge, name:actor.toUpperCase(), attention:task.state === "NEEDS YOU"};
+    return task;
   }
 
-  // A pinned task or the one-board phone layout must never hide an approval.
+  // A pinned task must never hide an approval.
   function showWaiting() {
-    const ids = Object.keys(units);
-    const onScreen = id => getComputedStyle(units[id]).display !== "none";
-    const pending = new Set(), seen = new Set();
-    let total = 0;
-    for (const id of ids) {
-      for (const card of roster(id)) if (card.state === "NEEDS YOU") pending.add(card.badge);
-      if (data && !data.demo) total = Math.max(total, data.boards[id].overview?.attention || 0);
-      if (shown[id]?.attention && onScreen(id)) seen.add(shown[id].badge);
-    }
-    const count = mode === "focus" && editor.hidden ? Math.max(total, pending.size) - seen.size : 0;
-    hiddenBoard = ids.find(id => shown[id]?.attention && !onScreen(id) && !seen.has(shown[id].badge));
+    const pending = roster(active).filter(card => card.state === "NEEDS YOU").length;
+    const total = data?.demo ? pending : Math.max(pending, data?.boards[active].overview?.attention || 0);
+    const count = mode === "focus" && editor.hidden ? total - Number(shown.state === "NEEDS YOU") : 0;
     waiting.hidden = count <= 0;
-    waiting.disabled = !hiddenBoard && !data?.hub?.enabled;
+    waiting.disabled = !data?.hub?.enabled;
     if (count > 0) setText(waiting, boardPhrase`확인 필요 ${count}건 더 있음`);
-    for (const button of root.querySelectorAll("[data-device]"))
-      button.classList.toggle("needs-you", button.dataset.device === hiddenBoard);
   }
 
   function editTask() {
@@ -188,11 +172,11 @@
 
   function render() {
     const owned = ownedBoards(data);
-    if (!owned.includes(active)) active = owned[0];
-    for (const id of Object.keys(units)) units[id].hidden = !owned.includes(id);
-    $(".desk-switch", root).hidden = owned.length < 2;
-    shown.square = paint("square");
-    shown.round = paint("round", owned.includes("square") ? shown.square : undefined);
+    active = owned.includes(selectedBoard) ? selectedBoard : owned[0];
+    for (const id of Object.keys(units)) units[id].hidden = id !== active;
+    switcher.hidden = owned.length < 2;
+    for (const button of switcher.children) button.hidden = !owned.includes(button.dataset.device);
+    shown = paint(active);
     root.classList.toggle("customizing", !editor.hidden);
     for (const button of root.querySelectorAll("[data-mode]"))
       button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
@@ -203,8 +187,7 @@
     showWaiting();
   }
 
-  function openEditor(id) {
-    active = id;
+  function openEditor() {
     mode = "focus";
     editor.hidden = false;
     render();
@@ -216,9 +199,8 @@
     render();
     edit.focus({preventScroll:true});
   }
-  edit.addEventListener("click", () => editor.hidden ? openEditor(active) : closeEditor());
+  edit.addEventListener("click", () => editor.hidden ? openEditor() : closeEditor());
   $("#desk-close").addEventListener("click", closeEditor);
-  $("#desk-settings").addEventListener("click", () => selectBoard(active));
   tasks.addEventListener("change", () => {
     settings[active].badge = Number(tasks.value);
     render();
@@ -233,7 +215,7 @@
   for (const button of root.querySelectorAll("[data-mode], [data-device]")) {
     button.addEventListener("click", () => {
       if (button.dataset.mode) mode = button.dataset.mode;
-      if (button.dataset.device) active = button.dataset.device;
+      if (button.dataset.device) selectBoard(button.dataset.device);
       if (mode === "home") editor.hidden = true;
       render();
       save();
@@ -241,12 +223,9 @@
   }
 
   waiting.addEventListener("click", () => {
-    if (!hiddenBoard) { location.hash = "#agents"; return; }
-    active = hiddenBoard;
-    render();
-    save();
+    location.hash = "#agents";
   });
-  new ResizeObserver(showWaiting).observe(root);
+  document.addEventListener("board-selected", render);
 
   // Keep a full-screen desk lit. Browsers drop the lock whenever the tab is hidden.
   let wakeLock = null;

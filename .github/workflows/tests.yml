@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 permissions:
   contents: read
 jobs:
@@ -60,6 +61,8 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: firmware-${{ matrix.board }}
-          path: build/AgentScreen.ino.bin
+          path: |
+            build/AgentScreen.ino.bin
+            build/AgentScreen.ino.merged.bin
           if-no-files-found: error
           retention-days: 14

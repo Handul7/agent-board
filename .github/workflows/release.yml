@@ -1,0 +1,31 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  build:
+    uses: ./.github/workflows/tests.yml
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: built
+      # The merged image fills the whole flash. Keep only the part that has content.
+      - run: |
+          mkdir release
+          for board in square round; do
+            app="built/firmware-$board/AgentScreen.ino.bin"
+            head -c "$((0x10000 + $(stat -c %s "$app")))" "built/firmware-$board/AgentScreen.ino.merged.bin" > "release/agent-board-$board.bin"
+            tail -c +$((0x10001)) "release/agent-board-$board.bin" | cmp - "$app"
+          done
+          cd release && sha256sum *.bin > SHA256SUMS
+      - run: gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --title "Agent Board $GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -39,7 +39,7 @@ const boardEnglish = Object.freeze({
   "예시 화면에서 배치와 조작을 시험할 수 있어요.": "Try layouts and controls on the sample display.",
   "보드 연결 확인": "Check board connection",
   "보드 연결하기": "Connect your board",
-  "펌웨어를 올린 보드를 Mac에 USB로 연결하거나, Wi-Fi로 등록하세요.": "After flashing the firmware, connect the board to your Mac over USB or set up Wi-Fi.",
+  "보드를 이 Mac에 USB로 연결하고 agent-board 폴더에서 python3 remote_setup.py board를 실행하세요.": "Connect the board to this Mac by USB and run python3 remote_setup.py board in the agent-board folder.",
   "Wi-Fi 연결됨": "Wi-Fi connected",
   "Wi-Fi 이름 직접 입력": "Enter network name",
   "데모에서는 Wi-Fi를 등록할 수 없어요.": "Wi-Fi setup is available with a physical board.",

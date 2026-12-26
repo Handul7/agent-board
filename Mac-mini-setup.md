@@ -4,7 +4,7 @@
 
 ## Mac mini에서 처음 설치
 
-1. 저장소를 내려받고 프로젝트 폴더의 `콘솔 설치.command`를 열거나 해당 폴더에서 `python3 remote_setup.py install`을 실행합니다. Python 3.10 이상과 Apple Command Line Tools의 Swift 컴파일러를 사용합니다.
+1. 저장소를 내려받고 프로젝트 폴더에서 `python3 remote_setup.py start`를 실행합니다. 대시보드만 설치하려면 `install`을 사용하세요. Python 3.9 이상과 Apple Command Line Tools의 Swift 컴파일러를 사용합니다.
 2. Codex를 실행하고 설정의 **Hooks**에서 추가된 AgentScreen 항목을 확인해 신뢰로 표시합니다. 콘솔은 같은 사용자 계정에 로그인하면 시작됩니다.
 3. [로컬 콘솔](http://127.0.0.1:8787/)을 엽니다. Mac mini의 **시스템 설정 → 에너지**에서 디스플레이가 꺼져 있을 때 자동 잠자기 방지를 켜고 로그인 세션을 유지합니다.
 4. USB로 연결하려면 보드를 Mac mini에 꽂고 `python3 install.py --apply --board-port /dev/cu.usbmodem…`를 실행합니다. 원형은 `--board round`를 붙입니다. 실제 포트는 `ls /dev/cu.usbmodem*`으로 확인합니다. USB 설치 및 보드 등록은 `pyserial`이 설치된 Python에서 실행합니다.

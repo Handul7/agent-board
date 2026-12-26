@@ -7,22 +7,38 @@ Agent Board shows live task states on Waveshare ESP32-S3 AMOLED displays and pro
 
 The dashboard follows the browser's preferred language. It supports Korean and English, with English as the fallback. Use the language menu at the bottom of a page to override the device preference. Actual chat titles stay in their original language. The firmware uses short English status labels.
 
+## Install
+
+Connect the board to a Mac with a USB data cable and paste this into Terminal:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Handul7/agent-board/main/get.sh | bash
+```
+
+It installs the dashboard, asks which agents to connect, recognizes the board, writes the ready-made firmware and opens the dashboard. Everything else it needs is downloaded. If Apple's developer tools are missing, macOS offers to install them first. Run the same command again to update.
+
+To add a board later, connect it and run `python3 remote_setup.py board` in the `agent-board` folder.
+
+**한국어** · 보드를 USB 데이터 케이블로 Mac에 연결하고 위 명령을 터미널에 붙여 넣으세요. 대시보드 설치, 에이전트 연결, 펌웨어 올리기까지 차례로 진행합니다. 업데이트할 때도 같은 명령을 실행하세요.
+
 ## Try the dashboard
 
-Run this from the repository root with Python 3.10 or newer.
+Run this from the repository root with Python 3.9 or newer. It needs no board.
 
 ```sh
 python3 remote.py --demo --state-dir ./state/demo --admin-port 8787
 ```
 
-Open [Desk](http://127.0.0.1:8787/#desk) to watch your boards or switch to Overview for team counts. Desk shows only the shapes you have connected, and both before the first connection. On a phone, choose a board below the preview. Edit view saves the portrait, task and size for each board in this browser. If a pinned task or the phone layout hides an approval, Desk shows how many more need you. Full screen keeps the display awake where the browser allows it. Use [Board settings](http://127.0.0.1:8787/#boards) to change a physical display.
+Open [Desk](http://127.0.0.1:8787/#desk) to watch one board, choose another below it, or switch to Overview for team counts. Desk offers only the models you have connected, and all of them before the first connection. Edit view saves the portrait, task and size for each board in this browser. If a pinned task hides an approval, Desk shows how many more need you. Full screen keeps the display awake where the browser allows it. Use [Board settings](http://127.0.0.1:8787/#boards) to change a physical display.
 
 The demo includes sample tasks, statuses, quota, layout controls, and portrait previews without a physical board. If the live console already occupies ports 8787–8789, add `--admin-port 8887 --device-port 8888 --serve-port 8889` and open port 8887 instead.
 
 ## Connect a board
 
+The installer above does the first three steps. By hand:
+
 1. Use the [firmware build and upload guide](docs/firmware.md) for your exact board model.
-2. On macOS, install Xcode Command Line Tools, Python 3.10 or newer, and `pyserial` into the Python environment you use. Run `python3 remote_setup.py install` from the repository root.
+2. On macOS, install Xcode Command Line Tools, Python 3.9 or newer, and `pyserial` into the Python environment you use. Run `python3 remote_setup.py install` from the repository root.
 3. Connect one board by USB. Run `python3 install.py --apply --board square` or use `--board round` for the 1.75C. Add `--board-port /dev/cu.usbmodem…` if more than one ESP32 is attached.
 4. Review and trust the Agent Board hooks in Codex settings. Open Board settings and select your device. The Connection section contains Wi-Fi and Bluetooth. Use Display for brightness, sleep, layout, rotation, and portraits, or Controls for buttons and touch gestures.
 
@@ -56,6 +72,12 @@ Use [the custom portrait guide](docs/portraits.md) to browse the built-in images
 ## Development
 
 Run the tests from the repository root with `python3 -m unittest discover -s tests -t .`. They need no board, network or Codex installation.
+
+## License
+
+The code is under the [MIT License](LICENSE). The character designs belong to Handul7 and are under [CC BY 4.0](LICENSE-ARTWORK.md): use them freely with a credit. [Third-party software](THIRD_PARTY.md) lists the libraries in the firmware.
+
+코드는 MIT 라이선스로 자유롭게 쓸 수 있습니다. 캐릭터 디자인은 [출처를 표시](LICENSE-ARTWORK.md)하면 사용할 수 있습니다.
 
 ## Local data
 

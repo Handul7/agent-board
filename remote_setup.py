@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 
 import access_jwt
 import firmware_update
+import guided_setup
 import install
 import agent_sources
 import remote
@@ -29,7 +30,7 @@ CONFIG = install.STATE_DIR / "remote.json"
 HERE = Path(__file__).resolve().parent
 CONSOLE_FILES = ("bridge.py", "screen_layout.py", "button_mapping.py", "display_power.py", "connection_log.py",
                  "remote.py", "remote_setup.py", "wifi_setup.py", "custom_art.py", "install.py",
-                 "usage.py", "agent_hub.py", "agent_reports.py", "agent_sources.py", "access_jwt.py", "firmware_update.py", "touch_mapping.py", "render_title.swift")
+                 "usage.py", "agent_hub.py", "agent_reports.py", "agent_sources.py", "access_jwt.py", "firmware_update.py", "guided_setup.py", "touch_mapping.py", "render_title.swift")
 PREVIOUS = install.INSTALL_DIR / "previous-console"
 
 
@@ -138,9 +139,10 @@ def setup(openclaw_cli=None):
     hooks = install.config_path()
     hooks.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     added = install.install_hooks(hooks)
-    print("에이전트 보드  http://127.0.0.1:8787/")
+    guided_setup.say("에이전트 보드  http://127.0.0.1:8787/", "Agent Board  http://127.0.0.1:8787/")
     if added:
-        print("Codex 설정 → Hooks에서 AgentScreen 항목을 검토하고 신뢰로 표시하세요.")
+        guided_setup.say("Codex 설정 → Hooks에서 AgentScreen 항목을 검토하고 신뢰로 표시하세요.",
+                         "In Codex settings → Hooks, review the AgentScreen entries and mark them as trusted.")
 
 
 def connect_agent(source, remove=False):
@@ -153,8 +155,9 @@ def connect_agent(source, remove=False):
     if remove:
         print(f"{source.product} 연결을 해제했습니다." if changed else f"연결된 {source.product} 훅이 없습니다.")
     else:
-        print(f"{source.product} 연결을 설정했습니다." if changed else f"{source.product} 연결이 이미 설정돼 있습니다.")
-        print("실행 중이던 세션이 보이지 않으면 그 세션을 다시 여세요.")
+        guided_setup.say(f"{source.product} 연결을 설정했습니다." if changed else f"{source.product} 연결이 이미 설정돼 있습니다.",
+                         f"{source.product} is connected." if changed else f"{source.product} was already connected.")
+        guided_setup.say("실행 중이던 세션이 보이지 않으면 그 세션을 다시 여세요.", "Reopen a running session if it does not appear.")
 
 
 def status_json(binary, *arguments):
@@ -277,6 +280,8 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     installer = commands.add_parser("install")
     installer.add_argument("--openclaw-cli", help="OpenClaw CLI 경로. PATH에서 발견되면 생략할 수 있습니다.")
+    commands.add_parser("start", help="대시보드, 에이전트, 보드를 차례로 설치합니다. / Install everything step by step.")
+    commands.add_parser("board", help="USB로 연결한 보드에 펌웨어를 올리고 등록합니다. / Write the firmware to a USB board and pair it.")
     commands.add_parser("rollback")
     agents = {source.key: source for source in agent_sources.HOOK_SOURCES}
     for key, source in agents.items():
@@ -306,6 +311,10 @@ def main():
     options = parser.parse_args()
     if options.command == "install":
         setup(options.openclaw_cli)
+    elif options.command == "start":
+        guided_setup.start(setup, connect_agent)
+    elif options.command == "board":
+        guided_setup.setup_board()
     elif options.command == "rollback":
         rollback()
     elif options.command == "tailscale":

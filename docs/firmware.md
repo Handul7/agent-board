@@ -1,5 +1,7 @@
 # Build firmware
 
+Most people do not need this page: `python3 remote_setup.py board` writes the ready-made firmware from the latest [release](https://github.com/Handul7/agent-board/releases).
+
 The source is in [firmware/AgentScreen](../firmware/AgentScreen). Select the exact model printed on the back of your board.
 
 | Model | Flash | Partition scheme | Additional compiler define |
@@ -21,6 +23,8 @@ A second argument changes the output directory. Further arguments go to `arduino
 GitHub Actions builds both models for every pull request and every push to `main`. Open the run to download the images it built. The build does not replace a check on a real board.
 
 Back up existing flash if you need to restore factory firmware or settings. Unplug other ESP32 boards, select the port listed by `arduino-cli board list`, then run `firmware/build.sh square build/square --upload --port YOUR_PORT` (or the `round` equivalent). The same settings are available in Arduino IDE. If you already run a USB bridge for that port, stop it during the upload.
+
+A pushed tag such as `v1.0.0` builds both images and publishes them as a release, which the installer then uses.
 
 Return to the [dashboard setup](../README.md#connect-a-board) after the board restarts.
 
