@@ -39,8 +39,8 @@ class UsageTests(unittest.TestCase):
         saved = {"GPT": {"time": NOW, "windows": [usage.window(300, 3, NOW + 60), usage.window(10080, 40, NOW + 9000)]},
                  "Claude": {"time": NOW - usage.KEEP_SECONDS - 1, "windows": [usage.window(300, 3, 0)]},
                  "Gemini": {"time": "broken", "windows": []}}
-        self.assertEqual(usage.encode(usage.current(saved, NOW)), f"=Gemini,-,0,-;Claude,-,0,-;GPT,3,{NOW + 60},5h\n".encode())
-        self.assertEqual(usage.encode(usage.current(saved, NOW + 60)), f"=Gemini,-,0,-;Claude,-,0,-;GPT,40,{NOW + 9000},Week\n".encode())
+        self.assertEqual(usage.encode(usage.current(saved, NOW)), f"=Claude,-,0,-;Gemini,-,0,-;GPT,3,{NOW + 60},5h\n".encode())
+        self.assertEqual(usage.encode(usage.current(saved, NOW + 60)), f"=Claude,-,0,-;Gemini,-,0,-;GPT,40,{NOW + 9000},Week\n".encode())
         self.assertEqual(usage.encode(usage.current({}, NOW)), b"=\n")
 
     def test_claude_status_line_limits(self):
@@ -102,7 +102,7 @@ class UsageTests(unittest.TestCase):
         old, packet = state.packet("square", 0, 3, 4, 4, True, 2)
         self.assertNotIn(b"\n=", packet)
         new, packet = state.packet("square", 0, 3, 4, 4, True, 2, 1)
-        self.assertTrue(packet.endswith(b"\n=Gemini,-,0,-;Claude,-,0,-;GPT,50,0,5h\n"))
+        self.assertTrue(packet.endswith(b"\n=Claude,-,0,-;Gemini,-,0,-;GPT,50,0,5h\n"))
         self.assertNotEqual(old, new)
 
 

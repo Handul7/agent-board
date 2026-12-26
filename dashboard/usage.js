@@ -1,5 +1,5 @@
 /* The board's quota screen as SVG, in the same coordinates as firmware/AgentScreen/UsageView.h. */
-const USAGE_COLORS = ["#63cfff", "#b59aff", "#7be3a5"];
+const USAGE_COLORS = ["#b59aff", "#63cfff", "#7be3a5"];
 const USAGE_LOW = 20;
 
 function usageTightest(tool) {

@@ -20,7 +20,7 @@ import screen_layout
 FILE = "usage.json"
 CLAUDE_FILE = "usage-claude.json"
 GEMINI, CLAUDE, GPT = "Gemini", "Claude", "GPT"  # Through Antigravity, Claude Code and Codex.
-TOOLS = GEMINI, CLAUDE, GPT  # Display order. The board shows three.
+TOOLS = CLAUDE, GEMINI, GPT  # Display order. The board shows three.
 READ_SECONDS = 60
 ANTIGRAVITY_SECONDS = 15 * 60  # `agy usage` takes seconds and asks Google, so only after new activity.
 KEEP_SECONDS = 14 * 86400

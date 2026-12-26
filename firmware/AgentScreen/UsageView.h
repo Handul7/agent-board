@@ -69,7 +69,7 @@ constexpr uint16_t kUsageTitle = 0x579C;
 constexpr uint8_t kUsageLowPercent = 20;
 
 inline uint16_t usageColor(const UsageReport &report, uint8_t index) {
-  constexpr uint16_t colors[] = {0x667F, 0xB4DF, 0x7F14};
+  constexpr uint16_t colors[] = {0xB4DF, 0x667F, 0x7F14};
   if (!report.tools[index].known()) return kUsageNote;
   return report.tools[index].left <= kUsageLowPercent ? kUsageLow : colors[index];
 }
