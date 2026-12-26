@@ -15,6 +15,7 @@
   <script src="/motion.js" defer></script>
   <script src="/portraits.js" defer></script>
   <script src="/ble-live.js" defer></script>
+  <script src="/usage.js" defer></script>
   <script src="/app.js" defer></script>
   <script src="/desk.js" defer></script>
   <script src="/hub.js" defer></script>
@@ -108,6 +109,10 @@
         <div class="agent-feed-head"><h2 id="working-heading"><span class="ui-icon icon-activity" aria-hidden="true"></span><span>진행 중</span></h2></div>
         <ul id="agent-working" class="agent-list"></ul>
       </section>
+      <section id="agent-usage" class="agent-connections" aria-labelledby="usage-heading" hidden>
+        <h2 id="usage-heading"><span class="ui-icon icon-clock" aria-hidden="true"></span><span>남은 사용량</span></h2>
+        <div id="usage-list" class="agent-sources"></div>
+      </section>
       <section class="agent-connections" aria-labelledby="agent-connections-heading">
         <h2 id="agent-connections-heading"><span class="ui-icon icon-link" aria-hidden="true"></span><span>에이전트 연결</span></h2>
         <div id="agent-sources" class="agent-sources"></div>
@@ -175,6 +180,7 @@
                     <span class="summary-working"></span>
                     <span class="summary-ready"></span>
                   </div>
+                  <div class="summary-usage" hidden></div>
                 </div>
                 <div class="screen-alerts screen-summary" hidden>
                   <strong class="summary-state">Recent alerts</strong>

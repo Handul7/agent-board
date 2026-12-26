@@ -17,6 +17,7 @@ import time
 
 import agent_hub
 import agent_sources
+import usage
 
 
 # Matches install.STATE_DIR (install.py imports this module, so the path is repeated here).
@@ -530,6 +531,8 @@ def run(state_dir, device_serial, codex_root, board="square"):
     applied_touch = None
     display_version = 0
     view_version = 0
+    usage_version = 0
+    applied_usage = None
     applied_overview = None
     applied_power = None
     applied_art = {}
@@ -552,6 +555,8 @@ def run(state_dir, device_serial, codex_root, board="square"):
                 applied_touch = None
                 display_version = 0
                 view_version = 0
+                usage_version = 0
+                applied_usage = None
                 applied_overview = None
                 applied_power = None
                 applied_art.clear()
@@ -584,6 +589,7 @@ def run(state_dir, device_serial, codex_root, board="square"):
                     touch_version = read_version(connection, b";", b"TOUCH")
                     display_version = read_version(connection, b"]", b"DISPLAY")
                     view_version = read_version(connection, b":", b"VIEWS")
+                    usage_version = read_version(connection, b"u", b"USAGE")
                     supports_priority = apply_setting(connection, b"(", b"PRIORITY V1")
                 focus_packet = focus if supports_priority else 0
                 badge, state, taps, mask = sync(connection, cards, portraits, focus_packet)
@@ -637,6 +643,10 @@ def run(state_dir, device_serial, codex_root, board="square"):
                     if update_titles(connection, cards, wanted, cached_titles, mask, TITLE_RENDERER):
                         badge, state, taps, mask = sync(connection, cards, portraits, focus_packet)
                         log(f"Board cached {mask.bit_count()} of {len(cards)} chat titles")
+                if usage_version:
+                    usage_frame = usage.encode(usage.load(state_dir))
+                    if usage_frame != applied_usage and apply_setting(connection, usage_frame, b"USAGE OK"):
+                        applied_usage = usage_frame
                 view = "agent"
                 if view_version:
                     desired = overview, sources
@@ -656,7 +666,7 @@ def run(state_dir, device_serial, codex_root, board="square"):
                     "art": applied_art,
                     "screen": screen_report,
                     "supportsDisplay": bool(display_version), "displayVersion": display_version,
-                    "view": view, "viewVersion": view_version, "overview": (
+                    "view": view, "viewVersion": view_version, "usageVersion": usage_version, "overview": (
                         applied_overview[0] if view_version and applied_overview else overview),
                     "cards": [{
                         "badge": card, "name": AVATAR_NAMES[portraits[card] - 1],

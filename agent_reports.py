@@ -16,6 +16,7 @@ import sys
 import time
 
 import agent_hub
+import usage
 
 
 CLAUDE = "Claude"
@@ -321,12 +322,14 @@ def snapshot(state_dir, source, now=None):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--state-dir", type=Path, required=True)
-    parser.add_argument("source", choices=("claude", "muse", "antigravity"))
+    parser.add_argument("source", choices=("claude", "claude-usage", "muse", "antigravity"))
     try:
         with redirect_stderr(io.StringIO()):
             options = parser.parse_args()
         payload = json.load(sys.stdin)
-        if isinstance(payload, dict):
+        if options.source == "claude-usage":
+            usage.record_claude(options.state_dir, payload)
+        elif isinstance(payload, dict):
             with closing(connect(options.state_dir)) as db:
                 log_alert = agent_hub.enabled(options.state_dir)
                 if options.source == "muse":

@@ -148,6 +148,14 @@ class ClaudeCode(HookSource):
     def settings_path(self):
         return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "settings.json"
 
+    def configure(self, config, command):
+        """Claude Code tells only its status line how much quota is left. Someone's own status line stays."""
+        super().configure(config, command)
+        if is_report_hook(config.get("statusLine"), self.key + "-usage"):
+            del config["statusLine"]
+        if command and "statusLine" not in config:
+            config["statusLine"] = {"type": "command", "command": command + "-usage"}
+
 
 class MuseCode(HookSource):
     """The `muse` command. The Muse desktop app has no hooks."""

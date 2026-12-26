@@ -27,6 +27,7 @@ import display_power
 import firmware_update
 import screen_layout
 import touch_mapping
+import usage
 import wifi_setup
 
 
@@ -38,6 +39,7 @@ ASSETS = {
     "/i18n.js": ("i18n.js", "text/javascript; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/motion.js": ("motion.js", "text/javascript; charset=utf-8"),
+    "/usage.js": ("usage.js", "text/javascript; charset=utf-8"),
     "/hub.js": ("hub.js", "text/javascript; charset=utf-8"),
     "/desk.js": ("desk.js", "text/javascript; charset=utf-8"),
     "/desk.css": ("desk.css", "text/css; charset=utf-8"),
@@ -112,7 +114,7 @@ class State:
             return cards, assigned, data, focus, overview
 
     def packet(self, board, selected, buttons_version, display_version=0, touch_version=0,
-               supports_priority=False, view_version=0):
+               supports_priority=False, view_version=0, usage_version=0):
         with self.lock:
             supports_display = display_version > 0
             cards, portraits, data, focus, overview = self.cards(board, selected)
@@ -127,11 +129,13 @@ class State:
             offset, _ = display_power.timezone()
             pair = display_power.pairing(self.state_dir, board).get("id") if supports_display else None
             art = custom_art.load(self.state_dir, board) if display_version >= 4 else None
+            usage_frame = usage.encode(self.usage()) if usage_version else b""
             identity = json.dumps([layout, buttons, touch, power, art, manual, offset if supports_display else None, pair, data,
-                                   display_version, rotation, touch_version, focus_packet, overview if view_version else None],
+                                   display_version, rotation, touch_version, focus_packet, overview if view_version else None,
+                                   usage_frame.decode("ascii")],
                                   ensure_ascii=False).encode()
             key = '"' + hashlib.sha256(identity).hexdigest()[:32] + '"'
-            cache_slot = board, buttons_version, display_version, touch_version, supports_priority, view_version
+            cache_slot = board, buttons_version, display_version, touch_version, supports_priority, view_version, usage_version
             cached = self.packet_cache.get(cache_slot)
             if cached and cached[0] == key:
                 return cached
@@ -153,9 +157,14 @@ class State:
             if view_version:
                 sources = {card["badge"]: card["source"] for card in data}
                 frames.extend(frame for frame, _ in bridge.overview_frames(overview, sources))
+            if usage_frame:
+                frames.append(usage_frame)
             result = key, b"".join(frames)
             self.packet_cache[cache_slot] = result
             return result
+
+    def usage(self):
+        return usage.current(usage.demo(time.time())) if self.demo else usage.load(self.state_dir)
 
     def status(self):
         with self.lock:
@@ -186,7 +195,7 @@ class State:
                         overview = current_overview
                 cache_slot = (board, seen.get("buttonsVersion", 0), seen.get("displayVersion", 0),
                               seen.get("touchVersion", 0), seen.get("supportsPriority", False),
-                              seen.get("viewVersion", 0))
+                              seen.get("viewVersion", 0), seen.get("usageVersion", 0))
                 revision = self.packet_cache.get(cache_slot, (None,))[0]
                 layout = screen_layout.load(self.state_dir, board)
                 buttons = button_mapping.load(self.state_dir, board)
@@ -232,6 +241,7 @@ class State:
                     "saved": (self.state_dir / f"layout-{board}.json").exists(),
                     "view": active.get("view", "agent") if recent or usb_recent else None,
                     "viewVersion": active.get("viewVersion", 0) if recent or usb_recent else 0,
+                    "usageVersion": active.get("usageVersion", 0) if recent or usb_recent else 0,
                     "overview": overview if recent or usb_recent else None,
                     "art": art,
                     "firmware": firmware_update.status(self.state_dir, board, wifi),
@@ -250,6 +260,7 @@ class State:
                 "origin": urls, "adminOrigin": config.get("cloudflareOrigin") or config.get("adminOrigin", ""),
                 "adminAuth": cloudflare_mode(config),
                 "boards": boards, "now": time.time(), "timezone": display_power.timezone()[1],
+                "usage": self.usage(),
                 "hub": self.hub(boards["square"]["cards"]),
             }
 
@@ -304,6 +315,7 @@ class State:
                     "power": raw.get("power"), "art": raw.get("art", {}), "screen": raw.get("screen", {}),
                     "supportsDisplay": raw.get("supportsDisplay", False), "displayVersion": raw.get("displayVersion", 0),
                     "buttonsVersion": raw.get("buttonsVersion", 0), "viewVersion": raw.get("viewVersion", 0),
+                    "usageVersion": raw.get("usageVersion", 0),
                     "view": raw.get("view", "agent"), "overview": raw.get("overview")}
         except (OSError, ValueError, TypeError, KeyError):
             return {}
@@ -450,9 +462,10 @@ class Admin(Handler):
                 screen = display_power.device_report(report.get("screen", ""))
                 if not screen:
                     raise ValueError("BLE 화면 응답을 확인하세요.")
+                usage_version = int(report.get("usage") is True)
                 with state.lock:
                     display_power.sync_rotation(state.state_dir, board, screen)
-                    revision, packet = state.packet(board, report["selected"], 3, 4, 4, True, 2)
+                    revision, packet = state.packet(board, report["selected"], 3, 4, 4, True, 2, usage_version)
                     applied = report["revision"] == revision.strip('"')
                     if report["revision"] and not report.get("usb"):
                         state.ble_heartbeats[board] = {
@@ -466,7 +479,7 @@ class Admin(Handler):
                             "art": custom_art.load(state.state_dir, board), "screen": screen,
                             "view": "focus" if report["view"] == 0 and report.get("focus") is True else
                                     ("home", "agent", "alerts", "connection", "wifi", "pairing")[report["view"]],
-                            "viewVersion": 2,
+                            "viewVersion": 2, "usageVersion": usage_version,
                         }
                     if not applied:
                         line = packet.index(b"\n") + 1
@@ -621,6 +634,7 @@ class Device(Handler):
         view_version = int(self.headers.get("X-Board-Views") == "1")
         if view_version and self.headers.get("X-Board-View-Hints") == "1":
             view_version = 2
+        usage_version = int(self.headers.get("X-Board-Usage") == "1")
         reported_view = self.headers.get("X-Board-View", "agent")
         view = reported_view if view_version and reported_view in bridge.BOARD_VIEWS else "agent"
         if view == "home" and self.headers.get("X-Board-Focus") == "1":
@@ -635,7 +649,7 @@ class Device(Handler):
             with state.lock:
                 display_power.sync_rotation(state.state_dir, board, screen)
                 revision, packet = state.packet(board, selected, buttons_version, display_version, touch_version,
-                                                supports_priority, view_version)
+                                                supports_priority, view_version, usage_version)
                 state.heartbeats[board] = {
                     "time": time.time(), "selected": selected, "rssi": rssi,
                     "applied": applied if applied == revision else "",
@@ -658,6 +672,7 @@ class Device(Handler):
                     "net": firmware_update.decode_net(self.headers.get("X-Board-Net")),
                     "view": view,
                     "viewVersion": view_version,
+                    "usageVersion": usage_version,
                 }
         except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError):
             self.send(503)
@@ -691,6 +706,9 @@ def main():
             thread.start()
         if not options.demo:
             integration.start()
+            antigravity = next(source for source in agent_sources.HOOK_SOURCES if source.key == "antigravity")
+            collector = usage.Collector(state.state_dir, state.codex_root, lambda: antigravity.registered(state.state_dir))
+            threading.Thread(target=collector.run, args=(stop,), daemon=True).start()
             diagnostics = connection_log.ConnectionLog(state.state_dir / "connection.log", BOARD_ONLINE_SECONDS)
             threading.Thread(target=diagnostics.run, args=(state, stop), daemon=True).start()
         print(f"Dashboard: http://127.0.0.1:{admin.server_port}", flush=True)

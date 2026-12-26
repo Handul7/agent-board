@@ -11,6 +11,7 @@ SOURCE = r"""
 #include <cstdio>
 #include "Roster.h"
 #include "ScreenLayout.h"
+#include "UsageView.h"
 
 #define CHECK(value) do { if (!(value)) { printf("line %d: %s\n", __LINE__, #value); return 1; } } while (0)
 
@@ -49,6 +50,30 @@ int main() {
     }
   }
   CHECK(sent * 8 < side * side);
+
+  UsageReport report;
+  CHECK(report.read("Codex,85,1798370800,Week;Antigravity,100,0,Week") && report.count == 2);
+  CHECK(report.tools[0].left == 85 && !strcmp(report.tools[1].name, "Antigravity"));
+  const UsageReport kept = report;
+  for (const char *bad : {"Codex", "Codex,101,0,5h", "Codex,5,0,", "Codex,5,0,5h;", ",5,0,5h",
+                          "TooLongAToolName,5,0,5h", "a,1,0,5h;b,1,0,5h;c,1,0,5h;d,1,0,5h"})
+    CHECK(!report.read(bad) && report == kept);
+  char note[28];
+  usageNote(note, report.tools[0], 1798270800);
+  CHECK(!strcmp(note, "Week resets 28h"));
+  usageNote(note, report.tools[0], 1798370800 - 11 * 60);
+  CHECK(!strcmp(note, "Week resets 15m"));
+  usageNote(note, report.tools[1], 1798270800);
+  CHECK(!strcmp(note, "Full"));
+  // A quarter ring is filled clockwise from the top, and an empty one is only the track.
+  uint16_t color = 0;
+  CHECK(report.read("a,25,0,5h;b,0,0,5h"));
+  CHECK(usageRing(report, 0).paint(146, -146, color) && color == usageColor(report, 0));
+  CHECK(usageRing(report, 0).paint(-146, -146, color) && color == kUsageTrack);
+  CHECK(usageRing(report, 0).paint(146, 146, color) && color == kUsageTrack);
+  CHECK(usageRing(report, 1).paint(0, -184, color) && color == kUsageTrack);
+  CHECK(!usageRing(report, 0).paint(0, 0, color));
+  CHECK(report.read("") && !report.count);
   return 0;
 }
 """

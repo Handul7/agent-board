@@ -1102,6 +1102,12 @@ class BoardView {
     $(".summary-task", home).textContent = focused && highlight === "ready" ? "" : featured?.title || "";
     $(".summary-working", home).textContent = `${STATE_LABELS.WORKING} ${working}`;
     $(".summary-ready", home).textContent = `${STATE_LABELS.READY} ${ready}`;
+    // An idle board shows the remaining quota instead of a character.
+    const tools = (design || this.data.usageVersion) && latest?.usage || [];
+    const usage = $(".summary-usage", home);
+    usage.hidden = !(focused && highlight === "ready" && tools.length);
+    home.classList.toggle("shows-usage", !usage.hidden);
+    if (!usage.hidden) usage.replaceChildren(boardUsage(tools, this.id === "round"));
   }
   paintBoardAlerts(events, hasAttention) {
     this.screen.dataset.state = hasAttention ? "attention" : "offline";
@@ -1429,6 +1435,7 @@ async function refresh() {
       host.prepend(label);
     }
     host.className = "pill live";
+    renderUsage(latest.usage || []);
     for (const view of views) view.update(latest.boards[view.id]);
     showSelectedBoard();
     const access = $("#access");

@@ -18,6 +18,7 @@
 #include "RemoteLink.h"
 #include "ScreenLayout.h"
 #include "PanelRotation.h"
+#include "UsageView.h"
 
 namespace {
 
@@ -170,6 +171,7 @@ uint8_t activePortrait = motion::kCount - 1;
 uint16_t drawnFrame = UINT16_MAX;
 BoardView page = BoardView::Focus;
 BoardOverview overview;
+UsageReport usage;
 bool redrawRequired = true;
 bool awaitingViewQuery = false;
 bool linkedBefore = false;
@@ -639,6 +641,68 @@ void drawFocus(uint32_t now, uint8_t state, const Roster::Card &card, uint16_t c
 const char *connectionStage();
 const char *drawnHomeStage = "";
 
+// Character view shows the remaining quota while no task needs the screen.
+bool usageShown(uint8_t state) {
+  return page == BoardView::Focus && liveMode && !state && usage.count;
+}
+
+struct PanelCanvas {
+  void text(const char *value, int16_t x, int16_t y, uint8_t size, uint16_t color) {
+    drawAscii(value, {x, y, int16_t(6 * strlen(value) * size), int16_t(8 * size)}, size, color);
+  }
+
+  void bar(int16_t x, int16_t y, int16_t width, int16_t height, uint16_t color) {
+    fillPanelRect(x, y, width, height, color);
+  }
+
+  void rings(const UsageRing *rings, uint8_t count, int16_t dx, int16_t dy) {
+    if (!count) return;
+    const int16_t radius = rings[0].radius;
+    const int32_t hole = rings[count - 1].inner;
+    const int16_t left = (kCenter + dx - radius) & ~1, width = 2 * radius + 2;
+    for (int16_t y = (kCenter + dy - radius) & ~1; y < kCenter + dy + radius; y += kStripRows) {
+      // Skip the empty middle, which the text fills.
+      const int32_t edge = std::max(abs(y - kCenter - dy), abs(y + kStripRows - kCenter - dy));
+      const int16_t half = edge < hole ? int16_t(sqrtf(hole * hole - edge * edge)) - 2 : 0;
+      const int16_t inner = half > 0 ? (radius - half) & ~1 : width / 2 & ~1;
+      for (uint8_t side = 0; side < 2; ++side) {
+        const int16_t first = side ? width - inner : 0, span = side || half > 0 ? inner : width;
+        for (int16_t row = 0; row < kStripRows; ++row) {
+          for (int16_t x = 0; x < span; ++x) {
+            uint16_t color = kBackground;
+            const float px = left + first + x + 0.5f - kCenter - dx, py = y + row + 0.5f - kCenter - dy;
+            for (uint8_t i = 0; i < count && !rings[i].paint(px, py, color); ++i) {}
+            strip[row * span + x] = color;
+          }
+        }
+        drawPanelBitmap(left + first, y, strip, span, kStripRows);
+        if (half <= 0) break;
+      }
+    }
+  }
+};
+
+char drawnUsageNotes[UsageReport::kCapacity + 1][28];
+
+// True once whenever the reset countdown or the position on the panel is due for a change.
+bool usageNotesChanged() {
+  const time_t now = time(nullptr);
+  char notes[UsageReport::kCapacity + 1][28]{};
+  for (uint8_t i = 0; i < usage.count; ++i) usageNote(notes[i], usage.tools[i], now);
+  notes[UsageReport::kCapacity][0] = '1' + usageStep(now);
+  if (!memcmp(notes, drawnUsageNotes, sizeof(notes))) return false;
+  memcpy(drawnUsageNotes, notes, sizeof(notes));
+  return true;
+}
+
+void drawUsageHome() {
+  usageNotesChanged();
+  if (!kRound) drawStatusFrame((kStatuses[0].color & 0xF7DE) >> 1);
+  PanelCanvas canvas;
+  drawUsage(canvas, usage, kRound, time(nullptr));
+  focusDrawn = {true, false, 0, 0, 0};
+}
+
 void drawHome(uint32_t now) {
   if (!liveMode) {
     drawStatusFrame(kMuted);
@@ -655,6 +719,10 @@ void drawHome(uint32_t now) {
   const uint16_t accent = kStatuses[state].color;
   const auto card = featuredCard(state, now);
   const uint16_t primary = primaryCount(counts, state);
+  if (usageShown(state)) {
+    drawUsageHome();
+    return;
+  }
   if (page == BoardView::Focus) {
     drawFocus(now, state, card, primary);
     return;
@@ -802,6 +870,14 @@ void redrawContent(uint32_t now) {
         drawTitle(title, kFocusTitle);
         focusDrawn.badge = card.badge;
         focusDrawn.titleChanged = false;
+      }
+      if (usageShown(state)) {
+        static uint32_t checkedAt = 0;
+        if (now - checkedAt >= 1000) {
+          checkedAt = now;
+          if (usageNotesChanged()) drawStatus();
+        }
+        return;
       }
     }
     const uint16_t frame = animationFrame(now, state, card.portrait, card.badge);
@@ -996,6 +1072,16 @@ bool applyNotice(const char *frame) {
   return true;
 }
 
+bool applyUsage(const char *frame) {
+  UsageReport next;
+  if (!next.read(frame)) return false;
+  if (next == usage) return true;
+  const bool shown = focusDrawn.valid && !focusDrawn.state;
+  usage = next;
+  if (page == BoardView::Focus && shown) drawStatus();
+  return true;
+}
+
 void clearOverview() {
   overview = {};
   for (auto &notice : large->notices) notice.kind = 0;
@@ -1163,6 +1249,7 @@ bool applySnapshot(char *frames) {
       case '^': valid = applyTitle(line + 1); break;
       case '>': valid = applyOverview(line + 1); break;
       case '-': valid = applyNotice(line + 1); break;
+      case '=': valid = applyUsage(line + 1); break;
       default: valid = false;
     }
     line = end + 1;
@@ -1212,7 +1299,7 @@ void readNetwork() {
 
 bool frameStart(int input) {
   return input == '!' || input == ')' || input == '^' || input == '#' || input == '~' || input == '%' ||
-         input == '&' || input == '[' || input == '*' || input == '$' || input == '>' || input == '-';
+         input == '&' || input == '[' || input == '*' || input == '$' || input == '>' || input == '-' || input == '=';
 }
 
 void switchCard(Action action) {
@@ -1538,6 +1625,7 @@ void readUsbFrame(int input) {
     if (type == ')' && applyPortrait(large->usb)) Serial.println("PORTRAIT OK");
     if (type == '>' && applyOverview(large->usb)) Serial.println("VIEWS OK");
     if (type == '-' && applyNotice(large->usb)) Serial.println("ALERT OK");
+    if (type == '=' && applyUsage(large->usb)) Serial.println("USAGE OK");
     if (type == '#' && applyLayout(large->usb)) Serial.println("LAYOUT OK");
     if (type == '%' && applyButtons(large->usb)) Serial.println("BUTTONS OK");
     if (type == '$' && applyTouchMapping(large->usb)) Serial.println("TOUCH OK");
@@ -1682,6 +1770,8 @@ void loop() {
     } else if (input == ':') {
       Serial.println("VIEWS V2");
       awaitingViewQuery = true;
+    } else if (input == 'u') {
+      Serial.println("USAGE V1");
     } else if (input == ']') {
       Serial.println("DISPLAY V4");
     } else if (input == '}') {

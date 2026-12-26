@@ -503,7 +503,14 @@ const boardEnglish = Object.freeze({
   "적용 대상 캐릭터": "Character slot",
   "세션 만료": "Session expired",
   "로그인 세션이 만료됐어요. 다시 로그인해 주세요.": "Your login session has expired. Sign in again to reconnect.",
-  "다시 로그인": "Sign in again"
+  "다시 로그인": "Sign in again",
+  "남은 사용량": "Quota left",
+  "5시간": "5 hours",
+  "주간": "Weekly",
+  "월간": "Monthly",
+  "{0} 기준": "as of {0}",
+  "{0}% 남음": "{0}% left",
+  "{0} 초기화": "resets {0}"
 });
 const boardLanguageKey = "agent-board-language";
 let boardLanguagePreference = "";

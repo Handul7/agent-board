@@ -76,12 +76,12 @@ uint32_t read32(const char *bytes) {
 }
 
 // Formatted only when a host reads it. The display loop runs hundreds of times a second.
-void writeReport(char (&report)[256]) {
+void writeReport(char (&report)[288]) {
   const auto &live = liveView;
   const bool focus = live.view == uint8_t(BoardView::Focus);
   snprintf(report, sizeof(report),
     "{\"version\":1,\"model\":\"%s\",\"revision\":\"%s\",\"selected\":%lu,\"view\":%u,\"focus\":%s,"
-    "\"screen\":\"%u,%u,%u,%u,%u,%llu\",\"result\":%u,\"received\":%lu,\"usb\":%s}",
+    "\"screen\":\"%u,%u,%u,%u,%u,%llu\",\"result\":%u,\"received\":%lu,\"usb\":%s,\"usage\":true}",
 #if defined(AGENT_BOARD_ROUND_175) || defined(AGENT_BOARD_ROUND_175C)
     "round",
 #else
@@ -101,7 +101,7 @@ class LiveStream : public BLECharacteristicCallbacks {
     // A restored bond can resume without another authentication-complete callback.
     authenticated.store(true);
     const std::lock_guard<std::mutex> lock(liveLock);
-    char report[256];
+    char report[288];
     writeReport(report);
     characteristic->setValue(reinterpret_cast<uint8_t *>(report), strlen(report));
   }

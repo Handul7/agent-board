@@ -29,7 +29,7 @@ CONFIG = install.STATE_DIR / "remote.json"
 HERE = Path(__file__).resolve().parent
 CONSOLE_FILES = ("bridge.py", "screen_layout.py", "button_mapping.py", "display_power.py", "connection_log.py",
                  "remote.py", "remote_setup.py", "wifi_setup.py", "custom_art.py", "install.py",
-                 "agent_hub.py", "agent_reports.py", "agent_sources.py", "access_jwt.py", "firmware_update.py", "touch_mapping.py", "render_title.swift")
+                 "usage.py", "agent_hub.py", "agent_reports.py", "agent_sources.py", "access_jwt.py", "firmware_update.py", "touch_mapping.py", "render_title.swift")
 PREVIOUS = install.INSTALL_DIR / "previous-console"
 
 
