@@ -709,6 +709,8 @@ void drawUsageHome(uint8_t state, uint16_t count) {
   focusDrawn = {true, false, state, count, 0};
 }
 
+void drawStatus();
+
 // What the idle screen shows. A new minute replaces only the clock.
 struct IdleDrawn {
   UsageReport usage;
